@@ -113,16 +113,22 @@ var DEFAULT_SETTINGS = {
   school: '武汉理工大学',
   major: '数二英二',
   salaryGoal: '20w',
+  // examDate 保留给旧版本备份做兼容，始终与 examStart 同步
   examDate: '2026-12-19',
+  examStart: '2026-12-19',
+  examEnd: '2026-12-20',
+  scoreDate: '',
   targets: { politics: 65, english: 65, math: 120, cs408: 105 }
 };
 var MAX_TODOS = 5; // 每天最多事项数
-/* 备考阶段：按「距考试天数」划分，改考试日期也自洽 */
-var PHASES = [
-  { name: '模考阶段', color: '#E5484D', to: 21 },
-  { name: '冲刺阶段', color: '#E07B00', to: 70 },
-  { name: '强化阶段', color: '#0A7CFF', to: 160 },
-  { name: '基础阶段', color: '#1FA84A', to: null }
+/* 考前最小清单（仅考前 2 天展示，勾选状态轻量持久化） */
+var EXAM_PREP = [
+  { id: 'admit',      text: '准考证：打印好，或保存好电子版' },
+  { id: 'idcard',     text: '身份证：和准考证放在一起' },
+  { id: 'stationery', text: '文具：黑色签字笔、2B 铅笔、橡皮' },
+  { id: 'route',      text: '考场：确认考点地址、路线和出发时间' },
+  { id: 'rules',      text: '按准考证核对可携带物品与考场规则' },
+  { id: 'rest',       text: '作息：定好闹钟，今晚早点休息' }
 ];
 
 /* ── 日期工具 ─────────────────────────────────────────── */
@@ -143,6 +149,30 @@ var WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 function fmtMD(k) { var d = parseKey(k); return (d.getMonth() + 1) + '月' + d.getDate() + '日'; }
 function fmtMDW(k) { var d = parseKey(k); return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + WD[d.getDay()]; }
 function fmtShort(k) { var d = parseKey(k); return (d.getMonth() + 1) + '/' + d.getDate(); }
+function fmtDot(k) { var d = parseKey(k); return d.getFullYear() + '.' + pad(d.getMonth() + 1) + '.' + pad(d.getDate()); }
+function fmtDotRange(a, b) {
+  if (a === b) return fmtDot(a);
+  var da = parseKey(a), db = parseKey(b);
+  return da.getFullYear() === db.getFullYear()
+    ? fmtDot(a) + '–' + pad(db.getMonth() + 1) + '.' + pad(db.getDate())
+    : fmtDot(a) + '–' + fmtDot(b);
+}
+function fmtMDText(k) { var d = parseKey(k); return d.getMonth() + 1 + '月' + d.getDate() + '日'; }
+function fmtDateTime(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+function nowStamp() {
+  var d = new Date();
+  return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
+}
+/* 严格校验 YYYY-MM-DD 且为真实存在的日期 */
+function validDateKey(k) {
+  if (typeof k !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(k)) return false;
+  var d = parseKey(k);
+  return !isNaN(d.getTime()) && keyOf(d) === k;
+}
 
 function num(v) {
   if (v === null || v === undefined || v === '') return null;
@@ -164,12 +194,16 @@ function esc(s) {
 function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
-/* ── 示例数据（仅首次打开时写入，可在设置里清空） ──────── */
+/* ── 示例数据（虚构；仅在用户主动选择「先看看示例」后写入，可随时清空） ── */
 function seed() {
   var t = new Date();
   function back(n) { return keyOf(addDays(t, -n)); }
   var st = {
     v: STATE_VERSION,
+    demo: true,
+    prepChecks: {},
+    finalResult: null,
+    lastExportAt: '',
     settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
     records: [
       { id: uid(), date: back(100), type: 'single', subject: 'math', score: 88 },
@@ -188,8 +222,11 @@ function seed() {
     checks: {},
     todos: {}
   };
+  // 示例的考试日相对今天，四个阶段都能在示例里看到
+  st.settings.examStart = keyOf(addDays(t, 96));
+  st.settings.examEnd = keyOf(addDays(t, 97));
+  st.settings.examDate = st.settings.examStart;
   st.todos[today()] = [
-    { id: uid(), text: '数学 2019 真题第二遍 + 专业课第 5 章', done: false },
     { id: uid(), text: '英语 2016 阅读精读 + 背 1 个 unit', done: false },
     { id: uid(), text: '政治马原第 4 章选择题 30 道', done: false }
   ];
@@ -202,7 +239,6 @@ function seed() {
     { id: uid(), text: '政治马原第 3 章 + 英语长难句 20 句', done: true }
   ];
   st.todos[keyOf(addDays(t, 3))] = [{ id: uid(), text: '阶段模考：数学 + 专业课全真模拟', done: false }];
-  st.todos['2026-12-19'] = [{ id: uid(), text: '考研初试 · 上午 8:30 政治 / 下午 2:00 英语', done: false }];
   return st;
 }
 
@@ -224,9 +260,60 @@ function normTodos(t) {
 
 /* ── 持久化 ───────────────────────────────────────────── */
 var state = null;
-var STATE_VERSION = 2;
+var STATE_VERSION = 3;
+/* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
+var APP_VERSION = '0.1';
+var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
+var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
-/* 一次性数据迁移：老存档自动跟上院校/考试科目的变更 */
+/* 空档案：不预置任何成绩、事项或打卡 */
+function emptyState() {
+  return {
+    v: STATE_VERSION, demo: false, settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+    records: [], study: {}, checks: {}, todos: {}, prepChecks: {}, finalResult: null, lastExportAt: ''
+  };
+}
+
+/* 旧版未改动的示例档案：11 条成绩 + 今天的 3 条示例待办，且没有 demo 标记。
+   只有完全吻合才认作示例，并只在迁移时补上 demo:true，避免把真实档案误标成示例。 */
+function looksLikeLegacySeed(d) {
+  if (!d || d.demo !== undefined || !Array.isArray(d.records) || d.records.length !== 11) return false;
+  var marks = ['数学 2019 真题第二遍 + 专业课第 5 章', '英语 2016 阅读精读 + 背 1 个 unit', '政治马原第 4 章选择题 30 道'];
+  var todos = d.todos && typeof d.todos === 'object' ? d.todos : {};
+  var hasTodo = Object.keys(todos).some(function (k) {
+    var arr = todos[k];
+    return Array.isArray(arr) && marks.every(function (m) { return arr.some(function (x) { return x && x.text === m; }); });
+  });
+  if (!hasTodo) return false;
+  var sigs = d.records.map(function (r) {
+    if (!r || typeof r !== 'object') return '';
+    return r.type === 'full'
+      ? [r.politics, r.english, r.math, r.cs408].join('/')
+      : r.subject + ':' + r.score;
+  }).slice().sort();
+  var expect = ['math:88', '55/55/96/90', 'english:58', 'cs408:86', '58/60/106/98', 'politics:57', 'math:112', 'english:61', '62/63/112/101', 'cs408:104', 'politics:64'].sort();
+  return sigs.join('|') === expect.join('|');
+}
+
+function normPrepChecks(v) {
+  var out = {};
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    EXAM_PREP.forEach(function (it) { if (v[it.id]) out[it.id] = true; });
+  }
+  return out;
+}
+function normFinalResult(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  var out = { at: typeof v.at === 'string' ? v.at : '' };
+  for (var i = 0; i < SUBJECTS.length; i++) {
+    var sj = SUBJECTS[i], sc = scoreOf(sj.key, v[sj.key]);
+    if (sc === null) return null;
+    out[sj.key] = sc;
+  }
+  return out;
+}
+
+/* 一次性数据迁移：老存档自动跟上院校/考试科目/考试日期字段的变更 */
 function migrate(d) {
   var v = d.v || 1;
   if (v < 2) {
@@ -236,44 +323,109 @@ function migrate(d) {
     if (st.major === '11408') st.major = '数二英二';
     d.v = 2;
   }
+  if (v < 3) {
+    var s = d.settings || (d.settings = {});
+    var legacy = validDateKey(s.examDate) ? s.examDate : DEFAULT_SETTINGS.examStart;
+    if (!validDateKey(s.examStart)) s.examStart = legacy;
+    if (!validDateKey(s.examEnd) || s.examEnd < s.examStart) {
+      s.examEnd = s.examStart === DEFAULT_SETTINGS.examStart ? DEFAULT_SETTINGS.examEnd : s.examStart;
+    }
+    if (!validDateKey(s.scoreDate) || s.scoreDate < s.examEnd) s.scoreDate = '';
+    if (d.demo === undefined && looksLikeLegacySeed(d)) d.demo = true;
+    d.v = 3;
+  }
   return d;
 }
 
-function load() {
-  try {
-    var raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return seed();
-    var d = JSON.parse(raw);
-    if (!d || typeof d !== 'object') return seed();
-    d = migrate(d);
-    d.settings = Object.assign({}, DEFAULT_SETTINGS, d.settings || {});
-    d.settings.targets = Object.assign({}, DEFAULT_SETTINGS.targets, (d.settings && d.settings.targets) || {});
-    // 旧版本字段已废弃（每日每科目标时长已移除，只保留四科目标分）
-    delete d.settings.startDate;
-    delete d.settings.targetTotal;
-    delete d.settings.dailyGoalMin;
-    delete d.settings.dailySubjectMin;
-    if (!Array.isArray(d.records)) d.records = [];
-    if (!d.study || typeof d.study !== 'object') d.study = {};
-    if (!d.checks || typeof d.checks !== 'object') d.checks = {};
-    d.todos = normTodos(d.todos);
-    return d;
-  } catch (e) {
-    return seed();
+/* 校验并补齐一份档案（本机读取与导入共用）；不做日期相对变化，不改成绩值 */
+function normalizeState(d) {
+  d = migrate(d);
+  d.settings = Object.assign({}, DEFAULT_SETTINGS, d.settings || {});
+  d.settings.targets = Object.assign({}, DEFAULT_SETTINGS.targets, (d.settings && d.settings.targets) || {});
+  SUBJECTS.forEach(function (sj) {
+    var v = num(d.settings.targets[sj.key]);
+    d.settings.targets[sj.key] = v === null ? 0 : clamp(v, 0, sj.max);
+  });
+  delete d.settings.startDate;
+  delete d.settings.targetTotal;
+  delete d.settings.dailyGoalMin;
+  delete d.settings.dailySubjectMin;
+  var s = d.settings;
+  if (!validDateKey(s.examStart)) s.examStart = validDateKey(s.examDate) ? s.examDate : DEFAULT_SETTINGS.examStart;
+  if (!validDateKey(s.examEnd) || s.examEnd < s.examStart) {
+    s.examEnd = s.examStart === DEFAULT_SETTINGS.examStart ? DEFAULT_SETTINGS.examEnd : s.examStart;
   }
+  if (!validDateKey(s.scoreDate) || s.scoreDate < s.examEnd) s.scoreDate = '';
+  s.examDate = s.examStart; // 兼容旧版本字段
+  d.demo = d.demo === true;
+  d.records = Array.isArray(d.records) ? d.records : [];
+  d.study = d.study && typeof d.study === 'object' ? d.study : {};
+  d.checks = d.checks && typeof d.checks === 'object' ? d.checks : {};
+  d.todos = normTodos(d.todos);
+  d.prepChecks = normPrepChecks(d.prepChecks);
+  d.finalResult = normFinalResult(d.finalResult);
+  d.lastExportAt = typeof d.lastExportAt === 'string' ? d.lastExportAt : '';
+  d.v = STATE_VERSION;
+  return d;
+}
+
+/* 读取结果分三种：ok / empty / corrupt；localStorage 不可用时抛出，由 boot 单独处理 */
+function loadState() {
+  var raw = localStorage.getItem(STORE_KEY);
+  if (raw === null || raw === undefined || raw === '') return { status: 'empty' };
+  var d;
+  try { d = JSON.parse(raw); } catch (e) { return { status: 'corrupt', raw: raw }; }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return { status: 'corrupt', raw: raw };
+  return { status: 'ok', state: normalizeState(d) };
+}
+/* 兼容旧调用：有档案读档案，没有则给空档案（不再自动写入示例） */
+function load() {
+  var res = loadState();
+  return res.status === 'ok' ? res.state : emptyState();
 }
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
-  catch (e) { toast('本机存储写入失败'); }
+  if (recoveryRaw !== null) return false; // 损坏存档等待用户决定前，禁止覆盖
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); return true; }
+  catch (e) { toast('本机存储写入失败，请先导出备份'); return false; }
+}
+
+/* 操作前自动快照：只保留最近一份，可撤销一次 */
+function takeSnapshot(reason) {
+  try {
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ at: new Date().toISOString(), reason: reason || '操作前', state: JSON.parse(JSON.stringify(state)) }));
+    return true;
+  } catch (e) { return false; }
+}
+function snapshotInfo() {
+  try {
+    var raw = localStorage.getItem(SNAPSHOT_KEY);
+    if (!raw) return null;
+    var s = JSON.parse(raw);
+    if (!s || !s.state || !Array.isArray(s.state.records)) return null;
+    return s;
+  } catch (e) { return null; }
+}
+function restoreLatestSnapshot() {
+  var snap = snapshotInfo();
+  if (!snap) return false;
+  // 先把当前状态存为快照，撤销本身也能撤销回来
+  try {
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ at: new Date().toISOString(), reason: '撤销前', state: JSON.parse(JSON.stringify(state)) }));
+  } catch (e) { /* 快照写不进去也继续恢复用户明确要求恢复的数据 */ }
+  state = normalizeState(snap.state);
+  save();
+  refresh();
+  return true;
 }
 
 /* ── 派生数据 ─────────────────────────────────────────── */
 /* 目标总分 = 四科目标之和 */
-function targetSum() {
-  var t = state.settings.targets, sum = 0;
+function settingsTargetSum(t) {
+  var sum = 0;
   SUBJECTS.forEach(function (s) { sum += num(t[s.key]) || 0; });
   return Math.round(sum * 10) / 10;
 }
+function targetSum() { return settingsTargetSum(state.settings.targets); }
 /* 顶栏副标题里的目标文案：没设目标时不要写成「目标 0 分」 */
 function goalSubText() {
   var tg = targetSum();
@@ -282,8 +434,11 @@ function goalSubText() {
 function todosOf(dk) {
   return Array.isArray(state.todos[dk]) ? state.todos[dk] : [];
 }
+function todoTotalOf(todos) {
+  return Object.keys(todos || {}).reduce(function (a, k) { return a + (Array.isArray(todos[k]) ? todos[k].length : 0); }, 0);
+}
 function todoCount() {
-  return Object.keys(state.todos).reduce(function (a, k) { return a + state.todos[k].length; }, 0);
+  return todoTotalOf(state.todos);
 }
 /* 每日每科完成打勾 */
 function checksOf(dk) { return state.checks[dk] || {}; }
@@ -293,25 +448,39 @@ function toggleCheck(dk, key) {
   if (!Object.keys(c).length) delete state.checks[dk];
   save();
 }
-/* 当前备考阶段 */
-function currentPhase() {
-  var s = state.settings;
-  var left = dayDiff(today(), s.examDate);
-  if (left < 0) return { over: true, left: left, name: '已完成考试', color: '#E5484D', pct: 100 };
-  for (var i = 0; i < PHASES.length; i++) {
-    var p = PHASES[i];
-    if (p.to === null || left <= p.to) {
-      var prevTo = i > 0 ? PHASES[i - 1].to : null;
-      var next = i > 0 ? PHASES[i - 1] : null;
-      var span = p.to === null ? null : p.to - (prevTo || 0);
-      var into = p.to === null ? null : p.to - left;
-      return {
-        name: p.name, color: p.color, left: left, span: span, into: into,
-        pct: span ? clamp(into / span * 100, 0, 100) : 0,
-        next: next, daysToNext: next ? left - next.to : null
-      };
-    }
+/* 考试日期区间（初试第一天、最后一天、查分日）；兼容旧字段 examDate */
+function examRangeOf(s) {
+  var start = validDateKey(s.examStart) ? s.examStart : (validDateKey(s.examDate) ? s.examDate : DEFAULT_SETTINGS.examStart);
+  var end = validDateKey(s.examEnd) && s.examEnd >= start ? s.examEnd : start;
+  var scoreDate = validDateKey(s.scoreDate) && s.scoreDate >= end ? s.scoreDate : '';
+  return { start: start, end: end, scoreDate: scoreDate };
+}
+/* 当前阶段只看日期，不再用含糊的百分比：
+   study 备考 ｜ sprint 考前 2 天 ｜ exam 初试进行中 ｜ post 考后等成绩 ｜ result 出分/已录正式成绩 */
+function phaseOf(dateKey, s, finalResult) {
+  var r = examRangeOf(s);
+  var toStart = dayDiff(dateKey, r.start), toEnd = dayDiff(dateKey, r.end);
+  var base = { today: dateKey, start: r.start, end: r.end, scoreDate: r.scoreDate, toStart: toStart, toEnd: toEnd, totalDays: dayDiff(r.start, r.end) + 1 };
+  if (dateKey < r.start) {
+    base.key = toStart <= 2 ? 'sprint' : 'study';
+    base.left = toStart;
+    return base;
   }
+  if (dateKey <= r.end) {
+    base.key = 'exam';
+    base.left = 0;
+    base.dayIndex = dayDiff(r.start, dateKey) + 1;
+    return base;
+  }
+  base.daysSince = dayDiff(r.end, dateKey);
+  var hasScore = r.scoreDate && dateKey >= r.scoreDate; // 未设置查分日时，不猜出分时间
+  if (hasScore || finalResult) { base.key = 'result'; return base; }
+  base.key = 'post';
+  if (r.scoreDate) base.daysToScore = dayDiff(dateKey, r.scoreDate);
+  return base;
+}
+function currentPhase() {
+  return phaseOf(today(), state.settings, state.finalResult);
 }
 /* 最该补的一科：按「分数缺口 ÷ 该科满分」排序 */
 function weakestSubject() {
@@ -338,8 +507,18 @@ function sortedRecords() {
 function fullTests() {
   return sortedRecords().filter(function (r) { return r.type === 'full'; });
 }
-/* 某科目：单科记录 + 完整测试中的该科成绩（越界分数按无效处理） */
-function subjectSeries(key) {
+/* 完整测试：四科都是有效分数才计入总分曲线 */
+function fullRecordComplete(r) {
+  return !!r && r.type === 'full' && SUBJECTS.every(function (s) { return scoreOf(s.key, r[s.key]) !== null; });
+}
+function fullRecordSum(r) {
+  var sum = 0;
+  SUBJECTS.forEach(function (s) { sum += scoreOf(s.key, r[s.key]); });
+  return round1(sum);
+}
+/* 某科目：单科记录 + 完整测试中的该科成绩（越界分数按无效处理）
+   source: 'all'（默认）｜'full'（仅完整测试）｜'single'（仅单科小测） */
+function subjectSeries(key, source) {
   return sortedRecords().filter(function (r) {
     return r.type === 'full' || r.subject === key;
   }).map(function (r) {
@@ -350,7 +529,12 @@ function subjectSeries(key) {
       year: r.year || null,
       id: r.id
     };
-  }).filter(function (p) { return p.value !== null; });
+  }).filter(function (p) {
+    if (p.value === null) return false;
+    if (source === 'full') return p.full;
+    if (source === 'single') return !p.full;
+    return true;
+  });
 }
 /* ── 单科统计 / 已记录科目 ─────────────────────────────── */
 function round1(v) { return Math.round(v * 10) / 10; }
@@ -427,66 +611,64 @@ function scoreSummaryText() {
   if (lt) {
     if (target > 0) {
       var g = round1(target - lt.value);
-      return head + '，最近总分 ' + lt.value + '/500，' +
+      return head + '，最近完整测试 ' + lt.value + '/500，' +
         (g > 0 ? '距离目标总分还差 ' + g + ' 分' : (g < 0 ? '已超过目标总分 ' + Math.abs(g) + ' 分' : '已达到目标总分'));
     }
-    return head + '，最近总分 ' + lt.value + '/500 · 未设置目标总分';
+    return head + '，最近完整测试 ' + lt.value + '/500 · 未设置目标总分';
   }
   var raw = latestScoredSubject();
   return raw ? head + '，' + subjectGapSentence(raw.key) : head;
 }
 
-/* 总分轨迹：
-   · 完整测试（四科齐全）→ 真实总分点
-   · 四科都有成绩之后的每次更新 → 四科最近成绩合计（估算点）
-   四科不满时没有任何总分点，避免拿单科成绩去比 500 分总分目标 */
+/* 总分曲线：只画「完整测试且四科齐全」的真实总分，单科记录不混入、不插值补造 */
 function totalSeries() {
-  if (recordedCount() < SUBJECTS.length) return [];
+  var out = [];
+  sortedRecords().forEach(function (r) {
+    if (!fullRecordComplete(r)) return;
+    out.push({ date: r.date, value: fullRecordSum(r), full: true, estimated: false, id: r.id, year: r.year || null });
+  });
+  return out;
+}
+/* 参考：四科「各自最近一次」成绩的合计（估算）。只作参考，不进入总分曲线，不参与「最近总分」 */
+function estimatedTotalSeries() {
   var recs = sortedRecords();
   var latest = {}, known = 0, out = [];
-  function addPoint(p) {
-    var last = out[out.length - 1];
-    if (last && last.date === p.date && Math.abs(last.value - p.value) < 0.05) {
-      if (p.full) out[out.length - 1] = p;   // 同一天的真实总分优先于合计
-      return;
-    }
-    out.push(p);
-  }
   recs.forEach(function (r) {
     if (r.type === 'full') {
-      var sum = 0, ok = true;
-      SUBJECTS.forEach(function (s) {
-        var v = scoreOf(s.key, r[s.key]);
-        if (v === null) ok = false; else sum += v;
-      });
       SUBJECTS.forEach(function (s) {
         var v = scoreOf(s.key, r[s.key]);
         if (v !== null) { if (latest[s.key] === undefined) known++; latest[s.key] = v; }
       });
-      if (ok) {
-        addPoint({ date: r.date, value: round1(sum), full: true, estimated: false, id: r.id, year: r.year || null });
-        return;
-      }
-    } else {
+    } else if (r.type === 'single') {
       var sv = scoreOf(r.subject, r.score);
       if (sv === null) return;
       if (latest[r.subject] === undefined) known++;
       latest[r.subject] = sv;
-    }
+    } else return;
     if (known === SUBJECTS.length) {
       var total = 0;
       SUBJECTS.forEach(function (s) { total += latest[s.key]; });
-      addPoint({ date: r.date, value: round1(total), full: false, estimated: true, id: r.id });
+      out.push({ date: r.date, value: round1(total), full: false, estimated: true, id: r.id });
     }
   });
   return out;
 }
-/* 最近总分：只有四科都有成绩才返回，否则 null（不拿残缺数据比总分目标） */
+/* 最近一次完整测试（真实总分）；没有就返回 null，不拿残缺数据或估算冒充 */
 function latestTotal() {
   var ts = totalSeries();
   if (!ts.length) return null;
   var last = ts[ts.length - 1];
-  return { value: last.value, date: last.date, estimated: !!last.estimated, full: !!last.full };
+  return { value: last.value, date: last.date, estimated: false, full: true, id: last.id, year: last.year };
+}
+function latestEstimatedTotal() {
+  var es = estimatedTotalSeries();
+  if (!es.length) return null;
+  var last = es[es.length - 1];
+  var parts = SUBJECTS.map(function (s) {
+    var l = latestSubject(s.key);
+    return { key: s.key, value: l ? l.value : null, date: l ? l.date : null };
+  });
+  return { value: last.value, date: last.date, estimated: true, parts: parts };
 }
 
 /* ── 图表：折线（SVG） ────────────────────────────────── */
@@ -544,7 +726,7 @@ function lineChart(points, opt) {
   function Y(v) { return pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo)); }
 
   var xy = points.map(function (p, i) { return [X(i), Y(p.value)]; });
-  /* 折线与面积只经过「当年最高分 / 非真题」的点，非最高分记录只落圆点 */
+  /* 传入的点全部按真实记录绘制；保留 dotOnly 分支仅兼容旧调用 */
   var lineXY = [];
   points.forEach(function (p, i) { if (!p.dotOnly) lineXY.push(xy[i]); });
   var line = smoothPath(lineXY);
@@ -569,7 +751,7 @@ function lineChart(points, opt) {
     var y = Y(v);
     svg += '<line x1="' + pl + '" y1="' + y.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + y.toFixed(1) +
            '" stroke="rgba(43,42,51,.08)" stroke-width="1"/>';
-    svg += '<text x="' + (pl - 5) + '" y="' + (y + 3.4).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="rgba(43,42,51,.42)">' +
+    svg += '<text x="' + (pl - 5) + '" y="' + (y + 3.6).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="rgba(43,42,51,.62)">' +
            (Math.round(v * 10) / 10).toFixed(dec) + '</text>';
   }
   // 目标线
@@ -577,7 +759,7 @@ function lineChart(points, opt) {
     var gy = Y(goal);
     svg += '<line x1="' + pl + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + gy.toFixed(1) +
            '" stroke="rgba(224,123,0,.6)" stroke-width="1" stroke-dasharray="4 4"/>';
-    svg += '<text x="' + (W - pr) + '" y="' + (gy - 5).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="rgba(224,123,0,.95)">目标 ' + goal + '</text>';
+    svg += '<text x="' + (W - pr) + '" y="' + (gy - 5).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="rgba(180,90,0,.98)">目标 ' + goal + '</text>';
   }
 
   if (area) svg += '<path d="' + area + '" fill="url(#' + gid + ')"/>';
@@ -605,7 +787,6 @@ function lineChart(points, opt) {
            '" stroke="' + color + '" stroke-width="1" stroke-dasharray="3 3" opacity=".55"/>';
     var label = String(points[sel].value) + (opt.unit || '') +
       (points[sel].year ? '  ' + points[sel].year + ' 真题' : '') +
-      (points[sel].dotOnly ? '（非最高）' : '') +
       '  ' + fmtShort(points[sel].date);
     var tw = label.length * 6.1 + 14;
     var tx = clamp(sx - tw / 2, 2, W - tw - 2);
@@ -617,19 +798,21 @@ function lineChart(points, opt) {
   }
 
   // X 轴标签
-  svg += '<text x="' + pl + '" y="' + (H - 8) + '" font-size="9.5" fill="rgba(43,42,51,.42)">' + fmtShort(points[0].date) + '</text>';
+  svg += '<text x="' + pl + '" y="' + (H - 7) + '" font-size="10.5" fill="rgba(43,42,51,.62)">' + fmtShort(points[0].date) + '</text>';
   if (n > 1) {
-    svg += '<text x="' + (W - pr) + '" y="' + (H - 8) + '" text-anchor="end" font-size="9.5" fill="rgba(43,42,51,.42)">' + fmtShort(points[n - 1].date) + '</text>';
+    svg += '<text x="' + (W - pr) + '" y="' + (H - 7) + '" text-anchor="end" font-size="10.5" fill="rgba(43,42,51,.62)">' + fmtShort(points[n - 1].date) + '</text>';
   }
   if (n > 2) {
-    svg += '<text x="' + (W / 2 + 10) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="9.5" fill="rgba(43,42,51,.3)">' + n + ' 次记录</text>';
+    svg += '<text x="' + (W / 2 + 10) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="10.5" fill="rgba(43,42,51,.55)">' + n + ' 次记录</text>';
   }
 
   // 点击热区
   for (var i2 = 0; i2 < n; i2++) {
     var x0 = n === 1 ? 0 : (xy[i2][0] - (xy[1][0] - xy[0][0]) / 2);
     var wdt = n === 1 ? W : (xy[1][0] - xy[0][0]);
-    svg += '<rect class="hit" data-i="' + i2 + '" x="' + Math.max(0, x0).toFixed(1) + '" y="0" width="' + wdt.toFixed(1) +
+    var hx = clamp(x0, 0, W);
+    var hw = Math.max(0, clamp(x0 + wdt, 0, W) - hx); // 最右热区不超出画布，避免透明热区探出卡片
+    svg += '<rect class="hit" data-i="' + i2 + '" x="' + hx.toFixed(1) + '" y="0" width="' + hw.toFixed(1) +
            '" height="' + H + '" fill="transparent" style="cursor:pointer"/>';
   }
   svg += '</svg>';
@@ -649,8 +832,7 @@ function toast(msg) {
 
 /* ── 小组件 ───────────────────────────────────────────── */
 function sparkline(points, color) {
-  /* 只把「当年最高分 / 非真题」的点连成线，非最高分记录不参与 */
-  points = points.filter(function (p) { return !p.dotOnly; });
+  /* 按传入的真实记录点绘制，不再按年份挑「最高分」，不丢同年的其他尝试 */
   if (points.length < 2) return '';
   var W = 300, H = 54, pl = 3, pr = 3, pt = 10, pb = 8;
   var vs = points.map(function (p) { return p.value; });
@@ -695,18 +877,30 @@ function chevSVG() {
 var TAB_TITLE = { today: '今日', scores: '成绩', calendar: '日历', settings: '设置' };
 function renderTop() {
   var s = state.settings, t = today();
-  var left = dayDiff(t, s.examDate);
-  document.getElementById('topMark').textContent = left >= 0 ? left : '0';
+  Array.prototype.forEach.call(document.querySelectorAll('[data-app-version]'), function (el) {
+    el.textContent = 'v' + APP_VERSION;
+    if (el.id === 'versionBadge') el.setAttribute('aria-label', '当前版本 v' + APP_VERSION);
+  });
+  var ph = currentPhase();
+  var mark = ph.key === 'study' || ph.key === 'sprint' ? String(ph.left)
+    : ph.key === 'exam' ? '考'
+    : ph.key === 'result' ? (state.finalResult ? '分' : '绩')
+    : '歇';
+  document.getElementById('topMark').textContent = mark;
   document.getElementById('topTitle').textContent = TAB_TITLE[curTab];
   var sub = s.school + ' · ' + s.major;
   if (curTab === 'today') {
-    sub = goalSubText();
+    if (ph.key === 'study') sub = goalSubText();
+    else if (ph.key === 'sprint') sub = fmtMDText(ph.start) + ' 开考 · 不打卡，只做考前清单';
+    else if (ph.key === 'exam') sub = '初试第 ' + ph.dayIndex + ' 天 / 共 ' + ph.totalDays + ' 天';
+    else if (ph.key === 'post') sub = '初试已结束 · 成绩还没出来';
+    else sub = state.finalResult ? '初试正式成绩' : '初试已结束';
   } else if (curTab === 'scores') {
     var n = recordedCount(), lt = latestTotal();
     if (!n) sub = '还没有成绩记录';
     else if (lt) {
       var tg = targetSum();
-      sub = '最近总分 ' + lt.value + (tg > 0 ? ' / 目标 ' + tg : ' / 500 · 未设置目标总分');
+      sub = '最近完整测试 ' + lt.value + (tg > 0 ? ' / 目标 ' + tg : ' / 500 · 未设置目标');
     } else {
       var raw = latestScoredSubject();
       var st = raw ? subjectStat(raw.key) : null;
@@ -719,54 +913,178 @@ function renderTop() {
     sub = goalSubText();
   }
   document.getElementById('topSub').textContent = sub;
+  // 示例数据横幅：只要当前档案是示例，任何页面都明确标注
+  var db = document.getElementById('demoBanner');
+  if (db) {
+    db.hidden = !state.demo;
+    var dt = db.querySelector('.demo-txt');
+    if (dt) dt.textContent = '示例数据 · 成绩与事项均为虚构，不是你的记录';
+  }
+  var qa = document.getElementById('quickAdd');
+  if (qa) qa.hidden = (curTab === 'today' && ph.key !== 'study');
 }
 
 /* ── 今日页 ───────────────────────────────────────────── */
+/* 初试两天对应的上下午科目（仅用于首页提醒，具体以准考证为准） */
+var EXAM_SLOTS = {
+  1: [
+    { time: '上午 8:30–11:30', name: '思想政治理论', color: '#D97706' },
+    { time: '下午 14:00–17:00', name: '外国语（英语二）', color: '#E5484D' }
+  ],
+  2: [
+    { time: '上午 8:30–11:30', name: '业务课一（数学二）', color: '#0A84FF' },
+    { time: '下午 14:00–17:00', name: '业务课二（408）', color: '#1FA84A' }
+  ]
+};
+function heroHeadHTML(ph, dateText) {
+  return '<div class="cd-top"><span class="cd-school">' + esc(state.settings.school) + '</span>' +
+    '<span class="cd-date">' + dateText + '</span></div>';
+}
 function renderCountdown() {
-  var s = state.settings, t = today();
-  var left = dayDiff(t, s.examDate);
-  var weeks = Math.floor(left / 7), rest = left % 7;
-  var ph = currentPhase();
-  var d = parseKey(s.examDate);
-  var pct = ph.over ? 100 : (ph.span ? clamp(ph.pct, 0, 100) : 0);
-  var R = 33, C = 2 * Math.PI * R;
-  var off = (C - C * pct / 100).toFixed(2);
+  var s = state.settings, ph = currentPhase();
+  var h = '';
+  if (ph.key === 'study') {
+    var weeks = Math.floor(ph.left / 7), rest = ph.left % 7;
+    h += '<div class="card cd cd-study" data-act="exam-edit" role="button" tabindex="0" aria-label="考试日期，点击修改">';
+    h += heroHeadHTML(ph, fmtDotRange(ph.start, ph.end));
+    h += '<div class="cd-body"><div class="cd-main">' +
+      '<div class="cd-days"><span class="n num">' + ph.left + '</span><span class="u">天</span></div>' +
+      '<div class="cd-meta">距离初试第一天 · 剩余 <b>' + weeks + '</b> 周 <b>' + rest + '</b> 天</div>' +
+      '<div class="cd-chips"><span class="chip phase" style="color:#0A7CFF"><i style="background:#0A7CFF"></i>备考中</span>' +
+      '<span class="chip">' + ph.totalDays + ' 天考试</span></div>' +
+      '</div></div></div>';
+  } else if (ph.key === 'sprint') {
+    var d0 = parseKey(ph.start);
+    h += '<div class="card cd cd-sprint" data-act="exam-edit" role="button" tabindex="0" aria-label="考试日期，点击修改">';
+    h += heroHeadHTML(ph, fmtDot(ph.today) + ' · ' + WD[parseKey(ph.today).getDay()]);
+    h += '<div class="cd-body"><div class="cd-main">' +
+      '<div class="cd-chips"><span class="chip phase" style="color:#C2410C"><i style="background:#C2410C"></i>考前 2 天</span>' +
+      '<span class="chip">初试 ' + fmtMDText(ph.start) + '–' + fmtMDText(ph.end).replace(/^\d+月/, '') + '</span></div>' +
+      '<div class="cd-days"><span class="n num">' + ph.left + '</span><span class="u">天后开考</span></div>' +
+      '<div class="cd-meta">' + d0.getFullYear() + ' 年初试 · 共 ' + ph.totalDays + ' 天 · 这两天不安排新的打卡</div>' +
+      '</div></div></div>';
+  } else if (ph.key === 'exam') {
+    var slots = EXAM_SLOTS[ph.dayIndex];
+    if (ph.totalDays !== 2) slots = null; // 非默认两天制时不猜科目安排
+    h += '<div class="card cd cd-exam">';
+    h += heroHeadHTML(ph, fmtDot(ph.today) + ' · ' + WD[parseKey(ph.today).getDay()]);
+    h += '<div class="cd-body"><div class="cd-main exam-main">' +
+      '<div class="cd-chips"><span class="chip phase" style="color:#B91C1C"><i style="background:#B91C1C"></i>初试进行中</span>' +
+      '<span class="chip">第 ' + ph.dayIndex + ' 天 / 共 ' + ph.totalDays + ' 天</span></div>' +
+      '<div class="exam-greet">' + (ph.dayIndex >= ph.totalDays ? '最后一科，稳住。' : '今天只看今天的科目。') + '</div>';
+    if (slots) {
+      h += '<div class="exam-list">';
+      slots.forEach(function (sl) {
+        h += '<div class="exam-row" style="--c:' + sl.color + '"><i></i>' +
+          '<span class="exam-when">' + sl.time + '</span><span class="exam-what">' + sl.name + '</span></div>';
+      });
+      h += '</div>';
+    } else {
+      h += '<div class="exam-greet small">按准考证安排的场次参加考试。</div>';
+    }
+    h += '<div class="exam-note">具体场次与时间以准考证为准 · 考完一科，放下一科。</div>' +
+      '</div></div></div>';
+  } else if (ph.key === 'post') {
+    h += '<div class="card cd cd-calm">';
+    h += heroHeadHTML(ph, fmtDotRange(ph.start, ph.end) + ' 初试');
+    h += '<div class="cd-body"><div class="cd-main">' +
+      '<div class="cd-chips"><span class="chip phase" style="color:#3F6B57"><i style="background:#3F6B57"></i>初试已结束</span>' +
+      '<span class="chip">考后第 ' + (ph.daysSince + 1) + ' 天</span></div>' +
+      '<div class="calm-title">辛苦了，先休息。</div>' +
+      '<div class="cd-meta">成绩出来之前，不用制定计划，也不用打卡。</div>' +
+      '</div></div></div>';
+  } else {
+    h += renderResultHero(ph);
+  }
+  document.getElementById('countdownCard').innerHTML = h;
+}
 
-  var h = '<div class="card cd" data-act="exam-edit">';
-  h += '<div class="cd-top">' +
-       '<span class="cd-school">' + esc(s.school) + '</span>' +
-       '<span class="cd-date">' + d.getFullYear() + '.' + pad(d.getMonth() + 1) + '.' + pad(d.getDate()) + ' · ' + WD[d.getDay()] + '</span>' +
-       '</div>';
-  h += '<div class="cd-body">';
-  h += '<div class="cd-main">';
-  h += '<div class="cd-days"><span class="n num">' + (left >= 0 ? left : 0) + '</span><span class="u">天</span></div>';
-  h += '<div class="cd-meta">' + (left >= 0
-    ? '剩余 <b>' + weeks + '</b> 周 <b>' + rest + '</b> 天'
-    : '<b>考试已结束</b>') +
-    ' · <span class="cd-salary-inline">年薪目标 <b>' + esc(s.salaryGoal) + '</b></span></div>';
-  h += '<div class="cd-chips">';
-  h += '<span class="chip phase" style="color:' + ph.color + '"><i style="background:' + ph.color + '"></i>' + ph.name + '</span>';
-  if (!ph.over && ph.daysToNext !== null) {
-    h += '<span class="chip">距' + ph.next.name.slice(0, 2) + ' <b>' + ph.daysToNext + '</b> 天</span>';
+/* 出分 / 已录正式成绩：正式成绩单独展示，不混入模考曲线 */
+function renderResultHero(ph) {
+  var fr = state.finalResult, s = state.settings;
+  var h = '<div class="card cd cd-result">';
+  /* 查分日显示在右上角时只保留一项，避免在 390px 卡片上挤折院校名；初试日期仍在
+     成绩阶段的说明与设置里可查。 */
+  h += heroHeadHTML(ph, ph.scoreDate ? fmtDot(ph.scoreDate) + ' 查分' : fmtDotRange(ph.start, ph.end) + ' 初试');
+  h += '<div class="cd-body"><div class="cd-main">';
+  if (fr) {
+    var sum = 0;
+    h += '<div class="result-kicker">初试正式成绩</div>' +
+      '<div class="result-total"><span class="n num">' + round1(fullRecordSum(fr)) + '</span><span class="u">/ 500</span></div>' +
+      '<div class="result-grid">';
+    SUBJECTS.forEach(function (sj) {
+      sum += fr[sj.key];
+      h += '<div class="result-cell"><div class="t"><i style="background:' + sj.color + '"></i>' + sj.name + '</div>' +
+        '<div class="v num">' + fr[sj.key] + '<em>/' + sj.max + '</em></div></div>';
+    });
+    h += '</div><div class="cd-meta">这是正式成绩，单独展示，不计入模考曲线。' + (fr.at ? '<span class="nowrap">记录于 ' + esc(fmtDateTime(fr.at)) + '</span>' : '') + '</div>';
+  } else {
+    h += '<div class="cd-chips"><span class="chip phase" style="color:#3F6B57"><i style="background:#3F6B57"></i>已到查分日</span></div>' +
+      '<div class="calm-title">查到成绩后，记在这里。</div>' +
+      '<div class="cd-meta">正式成绩只用于回看，不会计入模考曲线。具体查分安排以官方通知为准。</div>';
+  }
+  h += '</div></div></div>';
+  return h;
+}
+
+/* 考前 2 天：不打卡，只留一份轻量考前清单 */
+function renderSprintPrep() {
+  var checked = state.prepChecks || {};
+  var doneN = EXAM_PREP.filter(function (it) { return checked[it.id]; }).length;
+  var h = '<div class="card prep-card">' +
+    '<div class="card-head"><h2 class="card-title">考前最小清单</h2><span class="card-hint">' + doneN + '/' + EXAM_PREP.length + ' 已确认</span></div>' +
+    '<div class="prep-list">';
+  EXAM_PREP.forEach(function (it) {
+    var on = !!checked[it.id];
+    h += '<button class="prep-item' + (on ? ' on' : '') + '" data-act="prep-toggle" data-id="' + it.id + '" aria-pressed="' + on + '">' +
+      '<span class="tick' + (on ? ' on' : '') + '"><span class="tick-face">' + tickSVG() + '</span></span>' +
+      '<span class="prep-txt">' + esc(it.text) + '</span></button>';
+  });
+  h += '</div><div class="quiet-note"><b>这两天不再安排新的打卡。</b>翻翻错题和公式，按平时的节奏就好；真正的状态在考场上，不在这张清单里。</div></div>';
+  document.getElementById('planCard').innerHTML = h;
+  document.getElementById('gapCard').innerHTML = '';
+  document.getElementById('recentCard').innerHTML = '';
+}
+
+/* 考后等成绩：只保留「等成绩」这一件事 */
+function renderPostDay(ph) {
+  var h = '<div class="card post-card">';
+  h += '<div class="card-head"><h2 class="card-title">等成绩</h2><span class="card-hint">不用打卡</span></div>';
+  if (ph.scoreDate) {
+    h += '<div class="score-box"><div class="score-box-k">查分日期</div>' +
+      '<div class="score-box-v">' + fmtMDW(ph.scoreDate) + '</div>' +
+      '<div class="score-box-d">' + (ph.daysToScore > 0 ? '还有 <b>' + ph.daysToScore + '</b> 天' : '就是今天') + ' · 具体查分时间以官方通知为准</div></div>';
+  } else {
+    h += '<div class="score-box unset"><div class="score-box-k">查分日期 · 还没设置</div>' +
+      '<div class="score-box-d">查分日期以官方通知为准。知道后可以记在这里，不猜、不预设倒计时。</div></div>';
+  }
+  h += '<div class="btn-row"><button class="btn-ghost" data-act="exam-edit">' + (ph.scoreDate ? '调整查分日期' : '记下查分日期') + '</button>' +
+    '<button class="btn-ghost" data-act="final-edit">记下正式成绩</button></div>' +
+    '<div class="quiet-note">是否开始下一段备考，等成绩出来、也想清楚之后再说。<button class="link-btn" data-act="go-scores">回看模考记录</button></div></div>';
+  document.getElementById('planCard').innerHTML = h;
+  document.getElementById('gapCard').innerHTML = '';
+  document.getElementById('recentCard').innerHTML = '';
+}
+
+/* 出分 / 正式成绩：不催进度、不比较，留一个记录成绩和导出备份的入口 */
+function renderResultDay(ph) {
+  var fr = state.finalResult;
+  var h = '<div class="card post-card">';
+  if (!fr) {
+    h += '<div class="card-head"><h2 class="card-title">初试成绩</h2><span class="card-hint">查到分数后再记</span></div>' +
+      '<p class="calm-p">初试成绩已经可以查询了。查到分数后再记下来，不用着急。</p>' +
+      '<button class="btn-primary" data-act="final-edit">记下正式成绩</button>';
+  } else {
+    h += '<div class="card-head"><h2 class="card-title">这一程，到这里。</h2></div>' +
+      '<p class="calm-p">成绩已经记下来了。不论结果如何，你都不用在今天决定下一步。</p>' +
+      '<div class="btn-row"><button class="btn-ghost" data-act="final-edit">调整正式成绩</button>' +
+      '<button class="btn-ghost" data-act="go-scores">回看模考记录</button></div>' +
+      '<div class="quiet-note">需要留底时，可在 <button class="link-btn" data-act="go-settings">设置 → 导出备份</button> 保存一份完整档案。正式成绩不计入模考曲线。</div>';
   }
   h += '</div>';
-  h += '</div>';
-  h += '<div class="cd-ring" title="' + ph.name + '进度">' +
-    '<svg viewBox="0 0 86 86" width="86" height="86" aria-hidden="true">' +
-    '<defs><linearGradient id="cdRingGrad" x1="0" y1="0" x2="1" y2="1">' +
-    '<stop offset="0%" stop-color="' + ph.color + '"/><stop offset="100%" stop-color="' + ph.color + '88"/>' +
-    '</linearGradient></defs>' +
-    '<circle cx="43" cy="43" r="' + R + '" fill="none" stroke="rgba(28,27,34,.07)" stroke-width="6.5"/>' +
-    '<circle cx="43" cy="43" r="' + R + '" fill="none" stroke="url(#cdRingGrad)" stroke-width="6.5" ' +
-    'stroke-linecap="round" stroke-dasharray="' + C.toFixed(2) + '" stroke-dashoffset="' + off + '" ' +
-    'transform="rotate(-90 43 43)"/>' +
-    '<text x="43" y="41" text-anchor="middle" font-size="16.5" font-weight="700" fill="#1C1B22" style="font-variant-numeric:tabular-nums">' +
-    Math.round(pct) + '%</text>' +
-    '<text x="43" y="54" text-anchor="middle" font-size="8" letter-spacing=".4" fill="rgba(28,27,34,.42)">已完成</text>' +
-    '</svg><div class="cd-ring-cap">阶段进度</div></div>';
-  h += '</div>';
-  h += '</div>';
-  document.getElementById('countdownCard').innerHTML = h;
+  document.getElementById('planCard').innerHTML = h;
+  document.getElementById('gapCard').innerHTML = '';
+  document.getElementById('recentCard').innerHTML = '';
 }
 
 /* 四科记录进度：科目胶囊，已记录的点亮，点击可跳到该科曲线 */
@@ -809,6 +1127,20 @@ function subjectGridHTML() {
   return h;
 }
 
+/* 估算合计只作参考说明；若与最近完整测试同值同值则不必重复 */
+function estimateNoteHTML() {
+  var le = latestEstimatedTotal();
+  if (!le) return '';
+  var lt = latestTotal();
+  if (lt && le.date === lt.date && Math.abs(le.value - lt.value) < 0.05) return '';
+  var parts = le.parts.map(function (p) {
+    return p.date ? fmtShort(p.date) + ' ' + SUBJECT_MAP[p.key].name + ' ' + p.value : SUBJECT_MAP[p.key].name + ' 未记录';
+  }).join(' · ');
+  return '<div class="est-box" data-act="go-scores" role="button" tabindex="0">' +
+    '<div class="est-main"><span class="est-k">单科最近分合计</span><span class="est-v num">' + le.value + '</span><span class="est-tag">估算 · 仅供参考</span></div>' +
+    '<div class="est-sub">四科各自最近一次成绩拼成（' + esc(parts) + '）。不是一次完整考试，不计入总分曲线，也不作为「最近完整测试」。</div></div>';
+}
+
 function renderGap() {
   var n = recordedCount();
   var lt = latestTotal();
@@ -825,11 +1157,10 @@ function renderGap() {
   }
 
   if (lt) {
-    /* 四科齐全：显示总分差距 */
+    /* 只有完整测试（四科齐全）才给出「最近完整测试」和总分差距 */
     var gap = round1(target - lt.value);
     h += '<div class="gap-hero">';
-    h += '<div class="gap-main"><div class="gap-cap">最近总分' +
-         (lt.estimated ? ' · 四科最近成绩合计' : ' · 完整测试 ' + fmtShort(lt.date)) + '</div>' +
+    h += '<div class="gap-main"><div class="gap-cap">最近完整测试 · ' + fmtShort(lt.date) + (lt.year ? ' · ' + lt.year + ' 真题' : '') + '</div>' +
          '<div class="gap-row"><span class="gap-score num">' + lt.value + '</span>' +
          '<span class="gap-goal">/ ' + (target > 0 ? target + ' 目标' : '500 满分') + '</span></div></div>';
     if (target > 0) {
@@ -840,9 +1171,10 @@ function renderGap() {
       h += '<div class="gap-badge"><div class="k">目标总分</div><div class="v num"><b>未设置</b></div></div>';
     }
     h += '</div>';
-    h += sparkline(yearBestPoints(totalSeries()), '#E07B00');
+    h += sparkline(totalSeries(), '#E07B00');
+    h += estimateNoteHTML();
   } else {
-    /* 四科没记全：只显示最近一科与该科目标的差距，不比较总分 */
+    /* 还没有完整测试：只显示最近一科与该科目标的差距，不比较总分 */
     var raw = latestScoredSubject();
     var st = raw ? subjectStat(raw.key) : null;
     if (st) {
@@ -853,9 +1185,12 @@ function renderGap() {
            '<span class="gap-goal">/ ' + st.sj.max + (st.target !== null ? ' · 目标 ' + st.target : '') + '</span></div></div>';
       h += gapBadgeHTML(st);
       h += '</div>';
-      h += sparkline(yearBestPoints(subjectSeries(st.key)), st.sj.color);
+      h += sparkline(subjectSeries(st.key), st.sj.color);
     }
-    h += '<div class="gap-lock"><i class="lk"></i>四科都有成绩后，这里会显示总分差距</div>';
+    h += estimateNoteHTML();
+    h += '<div class="gap-lock"><i class="lk"></i>' + (n === SUBJECTS.length
+      ? '还没有完整测试；单科分不能直接算总分差距，记录一次完整测试后才显示'
+      : '四科都有成绩才显示单科合计估算；完整测试才计入总分曲线') + '</div>';
   }
 
   h += subjectProgressHTML();
@@ -979,15 +1314,29 @@ function recordRowHTML(r) {
 }
 
 function renderToday() {
+  var ph = currentPhase();
   renderCountdown();
-  renderPlan();      /* 含待办分区 */
-  renderGap();
-  renderRecent();
+  if (ph.key === 'study') {
+    renderPlan();      /* 含待办分区：只在正常备考阶段出现 */
+    renderGap();
+    renderRecent();
+  } else if (ph.key === 'sprint') {
+    renderSprintPrep(); /* 考前 2 天：不打卡，只留考前最小清单 */
+  } else if (ph.key === 'exam') {
+    document.getElementById('planCard').innerHTML = '';
+    document.getElementById('gapCard').innerHTML = '';
+    document.getElementById('recentCard').innerHTML = '';
+  } else if (ph.key === 'post') {
+    renderPostDay(ph);
+  } else {
+    renderResultDay(ph);
+  }
 }
 
 /* ── 成绩页 ───────────────────────────────────────────── */
 var trendKey = 'total';
 var trendSel = null;
+var subjectSource = 'all'; /* 单科曲线数据来源：all / full / single */
 var typeSel = null;       /* 题型趋势当前科目 */
 var typeSelManual = false; /* 用户手动切换过后不再自动改选 */
 var justAddedId = null;   /* 新增记录的视觉强调 */
@@ -1037,26 +1386,63 @@ function renderTrend() {
   });
   seg.innerHTML = html;
 
-  var pts = yearBestPoints(seriesFor(trendKey));
   var isTotal = trendKey === 'total';
-  var s = state.settings;
   var color = isTotal ? '#E07B00' : SUBJECT_MAP[trendKey].color;
   var totalGoal = targetSum();
   var goal = isTotal ? (totalGoal > 0 ? totalGoal : null) : subjectTarget(trendKey);
-  var notReady = isTotal && recordedCount() < SUBJECTS.length;
-  var emptyTip = notReady
-    ? '四科都有成绩后<br>显示总分趋势与差距'
-    : '还没有数据<br>点下方按钮记录第一次成绩';
+  var pts, emptyTip, trendNote, hintText;
+  var srcEl = document.getElementById('subjectSource');
+  var noteEl = document.getElementById('trendNote');
+  if (isTotal) {
+    pts = totalSeries(); // 只含四科齐全的完整测试；单科成绩与估算合计都不混入
+    if (subjectSource !== 'all') { subjectSource = 'all'; }
+    if (srcEl) { srcEl.hidden = true; srcEl.innerHTML = ''; }
+    emptyTip = pts.length ? '' : (recordedCount() < SUBJECTS.length
+      ? '四科都有成绩后<br>记录一次完整测试，就会显示真实总分曲线'
+      : '还没有完整测试<br>记录一次四科齐全的完整测试后显示');
+    hintText = pts.length
+      ? '仅完整测试（四科齐全）· 共 ' + pts.length + ' 次 · 最近 ' + pts[pts.length - 1].value
+      : (recordedCount() < SUBJECTS.length ? '已记录 ' + recordedCount() + '/' + SUBJECTS.length + ' 科' : '暂无完整测试');
+    var le = latestEstimatedTotal();
+    if (le) {
+      var lt = latestTotal();
+      trendNote = (lt && le.date === lt.date && Math.abs(le.value - lt.value) < 0.05)
+        ? '总分曲线只画完整测试；单科记录不参与，也不会被插值补成曲线。'
+        : '单科最近分合计 <b>' + le.value + '</b> 只是估算，未画入曲线；总分曲线只画完整测试。';
+    } else {
+      trendNote = '总分曲线只画四科齐全的完整测试；单科记录不参与，也不会被插值补成曲线。';
+    }
+  } else {
+    var allPts = subjectSeries(trendKey);
+    pts = subjectSeries(trendKey, subjectSource);
+    var nFull = allPts.filter(function (p) { return p.full; }).length;
+    var nSingle = allPts.length - nFull;
+    if (srcEl) {
+      srcEl.hidden = false;
+      var srcs = [
+        { k: 'all', n: '全部', c: allPts.length },
+        { k: 'full', n: '完整测试', c: nFull },
+        { k: 'single', n: '单科小测', c: nSingle }
+      ];
+      srcEl.innerHTML = '<span class="src-label">曲线来源</span>' + srcs.map(function (o) {
+        return '<button class="src-chip' + (subjectSource === o.k ? ' on' : '') + '" data-act="subject-source" data-source="' + o.k + '">' +
+          o.n + ' ' + o.c + '</button>';
+      }).join('');
+    }
+    emptyTip = allPts.length
+      ? '当前筛选下没有数据<br>切换为「全部」查看该科全部成绩'
+      : '还没有数据<br>点下方按钮记录第一次成绩';
+    hintText = pts.length
+      ? (subjectSource === 'all' ? '全部来源 · ' : (subjectSource === 'full' ? '仅完整测试 · ' : '仅单科小测 · ')) +
+        pts.length + ' 个数据点 · 最近 ' + pts[pts.length - 1].value
+      : '当前筛选暂无数据';
+    trendNote = '单科曲线含单科小测，以及完整测试里的该科成绩；可用上方筛选分开看，不按年份挑选或省略。';
+  }
   document.getElementById('trendChart').innerHTML = lineChart(pts, {
     color: color, goal: goal, sel: trendSel, empty: emptyTip
   });
-
-  var last = pts.length ? pts[pts.length - 1] : null;
-  var dotN = pts.filter(function (p) { return p.dotOnly; }).length;
-  document.getElementById('trendHint').textContent = pts.length
-    ? (pts.length + ' 个数据点 · ' + (dotN ? '曲线取每年最高分 · ' : '') +
-       '最近 ' + last.value + (isTotal && last.estimated ? '（合计）' : ''))
-    : (notReady ? '已记录 ' + recordedCount() + '/' + SUBJECTS.length + ' 科' : '暂无数据');
+  document.getElementById('trendHint').textContent = hintText;
+  if (noteEl) noteEl.innerHTML = trendNote;
 }
 
 /* ── 题型得分趋势 ─────────────────────────────────────── */
@@ -1264,7 +1650,8 @@ var SET_ICO = {
   local: '<rect x="3.5" y="4.5" width="17" height="5" rx="1.8"/><path d="M5 9.5v8.2A1.7 1.7 0 0 0 6.7 19.4h10.6a1.7 1.7 0 0 0 1.7-1.7V9.5"/><path d="M10 13.4h4"/>',
   seed: '<path d="M12 3.5 13.7 8 18 9.7 13.7 11.4 12 15.9 10.3 11.4 6 9.7 10.3 8Z"/><path d="m18.3 15.4.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8Z"/>',
   wipe: '<path d="M4.5 6.5h15"/><path d="M9.5 4h5"/><path d="M6.8 6.5 7.6 18.6a1.5 1.5 0 0 0 1.5 1.4h5.8a1.5 1.5 0 0 0 1.5-1.4l.8-12.1"/><path d="M10.2 10.4v6M13.8 10.4v6"/>',
-  total: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/>'
+  total: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/>',
+  snapshot: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 5v4.2h4.2"/><path d="M12 8.2v4.2l2.8 1.7"/>'
 };
 function setIcon(name, color, char) {
   var inner = char ? '<span>' + char + '</span>' :
@@ -1274,71 +1661,161 @@ function setIcon(name, color, char) {
 }
 function renderSettings() {
   var s = state.settings;
+  var r = examRangeOf(s);
+  var snap = snapshotInfo();
+  var exportTxt = state.lastExportAt ? '上次导出 ' + fmtDateTime(state.lastExportAt) : '尚未导出过';
   var h = '';
 
   h += '<div class="set-group"><h3>目标</h3><div class="set-list">';
   h += '<div class="set-row" data-act="exam-edit">' + setIcon('school', '#0A84FF') +
        '<div class="set-lb">目标院校 / 考试科目<small>' + esc(s.school) + ' · ' + esc(s.major) + '</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
+  h += '<div class="set-row" data-act="exam-edit">' + setIcon('date', '#9C4BE0') +
+       '<div class="set-lb">考试与查分日期<small>初试 ' + fmtDotRange(r.start, r.end) + ' · ' +
+       (r.scoreDate ? '查分 ' + fmtDot(r.scoreDate) : '查分日期未设置') + '</small></div>' +
+       '<div class="set-field">' + chevSVG() + '</div></div>';
   h += '<div class="set-row">' + setIcon('salary', '#E07B00') +
-       '<div class="set-lb">目标年薪<small>首页激励标语</small></div><div class="set-field">' +
+       '<div class="set-lb">目标年薪<small>只作个人纪念，首页不再展示</small></div><div class="set-field">' +
        '<input type="text" data-set="salaryGoal" value="' + esc(s.salaryGoal) + '" placeholder="20w" style="width:82px"></div></div>';
-  h += '<div class="set-row">' + setIcon('date', '#9C4BE0') +
-       '<div class="set-lb">考试日期<small>倒计时与备考阶段</small></div><div class="set-field">' +
-       '<input type="date" data-set="examDate" value="' + s.examDate + '"></div></div>';
   h += '</div></div>';
 
   h += '<div class="set-group"><h3>四科目标分数<span class="set-badge">已记录 ' + recordedCount() + '/' + SUBJECTS.length + ' 科</span></h3><div class="set-list">';
   SUBJECTS.forEach(function (sj) {
     var st = subjectStat(sj.key);
     h += '<div class="set-row">' + setIcon('', sj.color, sj.short) +
-         '<div class="set-lb">' + sj.name + '<small>满分 ' + sj.max + ' · ' + (st.has ? '最近 ' + st.score + ' 分' : '未记录') + '</small></div>' +
-         '<div class="set-field"><input type="number" inputmode="decimal" data-set="t_' + sj.key + '" value="' + (num(s.targets[sj.key]) || 0) + '"><span>分</span></div></div>';
+         '<div class="set-lb">' + sj.name + '<small>满分 ' + sj.max + ' · ' + (st.has ? '最近 ' + st.score + ' 分' : '未记录') + '</small>' +
+         '<small class="set-err" id="err_t_' + sj.key + '" role="alert" hidden></small></div>' +
+         '<div class="set-field"><input type="number" inputmode="decimal" step="0.1" min="0" max="' + sj.max + '" data-set="t_' + sj.key + '" aria-label="' + sj.name + '目标分" value="' + (num(s.targets[sj.key]) || 0) + '"><span>分</span></div></div>';
   });
   h += '<div class="set-row">' + setIcon('total', '#0A84FF') +
-       '<div class="set-lb">目标总分<small>四科目标之和 · 不是当前成绩</small></div>' +
-       '<div class="set-field"><b class="num" id="targetTotal" style="font-size:17px">' + targetSum() +
-       '<span style="font-weight:500">/500</span></b></div></div>';
-  h += '</div></div>';
+       '<div class="set-lb">目标总分<small>四科目标之和 · 不是当前成绩</small>' +
+       '<small class="set-err" id="err_total" role="alert" hidden></small></div>' +
+       '<div class="set-field"><input type="number" inputmode="decimal" step="0.1" min="0" max="500" id="targetTotalInput" data-set="targetTotal" aria-label="目标总分" value="' + targetSum() + '" style="width:74px"><span>/500</span></div></div>';
+  h += '</div><div class="set-help">目标总分 = 四科目标之和。改单科，总分实时更新；改总分，按四科当前目标比例自动分配（每科不超过满分，四舍五入到 0.1 分）。某科填 0 表示不设该科目标；留空或越界不会保存，离开输入框会恢复上次有效值。</div></div>';
 
   h += '<div class="set-group"><h3>数据</h3><div class="set-list">';
   h += '<div class="set-row" data-act="data-export">' + setIcon('export', '#0A84FF') +
-       '<div class="set-lb">导出数据<small>JSON 备份 · 成绩 / 事项 / 设置</small></div>' +
+       '<div class="set-lb">导出数据<small>JSON 备份 · ' + exportTxt + '</small></div>' +
        '<div class="set-field"><span class="set-count">' + state.records.length + ' 条</span>' + chevSVG() + '</div></div>';
   h += '<div class="set-row" data-act="data-import">' + setIcon('import', '#23A85A') +
-       '<div class="set-lb">导入数据<small>从 JSON 备份恢复或合并</small></div>' +
+       '<div class="set-lb">导入数据<small>先预览差异，再选择合并或覆盖</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
   h += '<div class="set-row">' + setIcon('local', '#8E8E93') +
        '<div class="set-lb">本机数据<small>成绩 ' + state.records.length + ' 条 · 事项 ' + todoCount() +
-       ' 个 · 已记录科目 ' + recordedCount() + '/' + SUBJECTS.length + '</small></div></div>';
+       ' 个 · 已记录科目 ' + recordedCount() + '/' + SUBJECTS.length + (state.demo ? ' · 当前是示例数据' : '') + '</small></div></div>';
+  if (snap) {
+    h += '<div class="set-row" data-act="snapshot-restore">' + setIcon('snapshot', '#5856D6') +
+         '<div class="set-lb">撤销上次操作<small>' + esc(snap.reason) + ' · ' + fmtDateTime(snap.at) + ' 的快照</small></div>' +
+         '<div class="set-field"><span class="link-act">撤销</span></div></div>';
+  } else {
+    h += '<div class="set-row muted-row">' + setIcon('snapshot', '#8E8E93') +
+         '<div class="set-lb">自动快照<small>覆盖导入、清空、重新载入示例前会自动保存，可撤销一次</small></div></div>';
+  }
   h += '<div class="set-row" data-act="seed">' + setIcon('seed', '#E07B00') +
-       '<div class="set-lb">重新载入示例<small>用示例数据覆盖本机存档</small></div><div class="set-field">' + chevSVG() + '</div></div>';
+       '<div class="set-lb">' + (state.demo ? '重新载入示例' : '载入示例数据') + '<small>用虚构示例替换本机（会先确认并快照）</small></div><div class="set-field">' + chevSVG() + '</div></div>';
   h += '<div class="set-row danger" data-act="wipe">' + setIcon('wipe', '#E5484D') +
-       '<div class="set-lb">清空全部数据<small>成绩 / 事项 / 设置全部删除</small></div>' +
+       '<div class="set-lb">清空全部数据<small>成绩 / 事项 / 设置全部删除（会先确认并快照）</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
   h += '</div></div>';
 
   document.getElementById('settingsGroups').innerHTML = h;
 }
 
+/* ── 目标分：校验与分配 ───────────────────────────────── */
+function setFieldError(key, msg) {
+  var el = document.getElementById('err_' + key);
+  if (!el) return;
+  el.textContent = msg || '';
+  el.hidden = !msg;
+  var inp = key === 'total' ? document.getElementById('targetTotalInput') : document.querySelector('[data-set="' + key + '"]');
+  if (inp) {
+    if (msg) { inp.setAttribute('aria-invalid', 'true'); inp.setAttribute('aria-describedby', 'err_' + key); }
+    else { inp.removeAttribute('aria-invalid'); inp.removeAttribute('aria-describedby'); }
+  }
+}
+/* 把总分按四科当前目标比例分到各科，每科不超过满分；最大余数法保证合计精确等于 total */
+function distributeTotal(total) {
+  var cur = state.settings.targets;
+  var w = SUBJECTS.map(function (sj) { return Math.max(0, num(cur[sj.key]) || 0); });
+  var wSum = w.reduce(function (a, b) { return a + b; }, 0);
+  if (wSum <= 0) return null;
+  var raws = [], out = {}, given = 0;
+  SUBJECTS.forEach(function (sj, i) {
+    var x = total * w[i] / wSum;
+    var fl = Math.min(sj.max, Math.floor(x * 10) / 10);
+    raws.push({ key: sj.key, floor: fl, frac: x - fl, max: sj.max });
+  });
+  var remain = Math.round((total - raws.reduce(function (a, r) { return a + r.floor; }, 0)) * 10);
+  raws.forEach(function (r) { out[r.key] = r.floor; });
+  // 先按小数部分大到小补齐；若该科已满则顺延给下一科
+  while (remain > 0) {
+    var pick = null;
+    raws.forEach(function (r) { if (out[r.key] + 0.1 <= r.max + 1e-9 && (pick === null || r.frac > pick.frac)) pick = r; });
+    if (!pick) break;
+    out[pick.key] = Math.round((out[pick.key] + 0.1) * 10) / 10;
+    pick.frac = -1; // 本轮已补过；仍不够再循环时继续参与
+    remain--;
+  }
+  // 若因满分封顶还有余数，逐科再分配
+  var guard = 0;
+  while (remain > 0 && guard++ < 200) {
+    var any = false;
+    for (var i = 0; i < SUBJECTS.length && remain > 0; i++) {
+      var k = SUBJECTS[i].key;
+      if (out[k] + 0.1 <= SUBJECTS[i].max + 1e-9) { out[k] = Math.round((out[k] + 0.1) * 10) / 10; remain--; any = true; }
+    }
+    if (!any) break;
+  }
+  SUBJECTS.forEach(function (sj) { out[sj.key] = Math.round((out[sj.key] || 0) * 10) / 10; });
+  return out;
+}
+
+/* ── 破坏性操作确认 ───────────────────────────────────── */
+function confirmSeed() {
+  var hasReal = !state.demo && (state.records.length > 0 || todoCount() > 0);
+  var h = '<div class="sheet-title">' + (state.demo ? '重新载入示例' : '载入示例数据') + '</div>' +
+    '<div class="sheet-sub">示例只用于演示界面，包含虚构的 11 条成绩和几条示例待办，不是真实档案。</div>' +
+    (hasReal
+      ? '<div class="imp-warn">本机当前有 ' + state.records.length + ' 条成绩、' + todoCount() + ' 个待办。继续会用示例替换它们（设置也会回到默认），示例与真实档案不会混合存放。</div>'
+      : '<div class="imp-warn">当前本机没有真实成绩和待办；示例会被明确标记为「示例数据」。</div>') +
+    '<div class="imp-note">继续前会自动给当前本机状态留一份快照，可在设置页「撤销上次操作」恢复一次。</div>' +
+    '<button class="btn-primary danger-btn" id="sdOk">确认载入示例（替换本机）</button>' +
+    '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="sdCancel">取消</button></div>' + sheetFoot();
+  openSheet(h, function (root) {
+    root.querySelector('#sdCancel').onclick = closeSheet;
+    root.querySelector('#sdOk').onclick = function () {
+      var snapOk = takeSnapshot('载入示例数据前');
+      state = seed(); // seed() 自带 demo:true
+      save(); refresh(); closeSheet();
+      toast('已载入示例数据' + (snapOk ? ' · 可在设置撤销' : '（快照保存失败）'));
+    };
+  });
+}
+function confirmRestoreSnapshot() {
+  var snap = snapshotInfo();
+  if (!snap) { toast('没有可撤销的快照'); renderSettings(); return; }
+  var ss = normalizeState(JSON.parse(JSON.stringify(snap.state)));
+  var h = '<div class="sheet-title">撤销上次操作</div>' +
+    '<div class="sheet-sub">将恢复到 ' + esc(fmtDateTime(snap.at)) + ' 的快照（' + esc(snap.reason) + '）</div>' +
+    '<div class="backup-preview">' +
+    bpRow('快照里的成绩', ss.records.length + ' 条') +
+    bpRow('快照里的待办', todoTotalOf(ss.todos) + ' 个') +
+    bpRow('快照类型', ss.demo ? '示例数据' : '真实档案（本机）') +
+    bpRow('当前状态', state.demo ? '示例数据' : '真实档案', 'warn') +
+    '</div>' +
+    '<div class="imp-note">恢复前会把当前状态也存为快照，所以撤销一步之后还能再撤销回来（仅保留最近一份）。</div>' +
+    '<button class="btn-primary" id="rsOk">确认恢复快照</button>' +
+    '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="rsCancel">取消</button></div>' + sheetFoot();
+  openSheet(h, function (root) {
+    root.querySelector('#rsCancel').onclick = closeSheet;
+    root.querySelector('#rsOk').onclick = function () {
+      if (restoreLatestSnapshot()) { closeSheet(); toast('已恢复到上次操作前'); }
+      else { toast('恢复失败，快照不可用'); }
+    };
+  });
+}
+
 /* ── 数据备份：导出 / 导入 ─────────────────────────────── */
-function pad2(n) { return (n < 10 ? '0' : '') + n; }
-function fmtDateTime(iso) {
-  var d = new Date(iso);
-  if (!d || isNaN(d.getTime())) return '';
-  return d.getFullYear() + '/' + pad2(d.getMonth() + 1) + '/' + pad2(d.getDate()) + ' ' +
-    pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-}
-function nowStamp() {
-  var d = new Date();
-  return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' + pad2(d.getHours()) + pad2(d.getMinutes());
-}
-function validDateKey(k) {
-  if (typeof k !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(k)) return false;
-  var p = k.split('-'), y = +p[0], m = +p[1], d = +p[2];
-  var dt = new Date(y, m - 1, d);
-  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
-}
 function buildBackup() {
   return {
     app: 'kaoyan-workbench',
@@ -1351,6 +1828,8 @@ function buildBackup() {
 function backupText() { return JSON.stringify(buildBackup(), null, 2); }
 
 function exportData() {
+  state.lastExportAt = new Date().toISOString();
+  if (!save()) { toast('本机存储不可用，导出内容仍可用'); }
   var text = backupText();
   var name = 'kaoyan-workbench-' + nowStamp() + '.json';
   try {
@@ -1366,6 +1845,7 @@ function exportData() {
       if (a.parentNode) a.parentNode.removeChild(a);
       URL.revokeObjectURL(url);
     }, 1500);
+    renderSettings();
     toast('已导出 ' + state.records.length + ' 条成绩 · ' + name);
   } catch (e) {
     toast('导出失败，请重试');
@@ -1438,11 +1918,17 @@ function normalizeImportedState(raw) {
   if (!hasKnown) return null;
 
   var src = (d.settings && typeof d.settings === 'object') ? d.settings : {};
+  var impStart = validDateKey(src.examStart) ? src.examStart
+    : (validDateKey(src.examDate) ? src.examDate : DEFAULT_SETTINGS.examStart);
+  var impEnd = validDateKey(src.examEnd) && src.examEnd >= impStart ? src.examEnd : addDays(impStart, 1);
   var settings = {
     school: (typeof src.school === 'string' && src.school.trim()) ? src.school.trim().slice(0, 24) : DEFAULT_SETTINGS.school,
     major: (typeof src.major === 'string' && src.major.trim()) ? src.major.trim().slice(0, 24) : DEFAULT_SETTINGS.major,
     salaryGoal: (typeof src.salaryGoal === 'string' && src.salaryGoal.trim()) ? src.salaryGoal.trim().slice(0, 12) : DEFAULT_SETTINGS.salaryGoal,
-    examDate: validDateKey(src.examDate) ? src.examDate : DEFAULT_SETTINGS.examDate,
+    examDate: impStart,
+    examStart: impStart,
+    examEnd: impEnd,
+    scoreDate: validDateKey(src.scoreDate) ? src.scoreDate : '',
     targets: {}
   };
   SUBJECTS.forEach(function (sj) {
@@ -1454,7 +1940,13 @@ function normalizeImportedState(raw) {
   var todos = normTodos(d.todos);
   var checks = normalizeImportedChecks(d.checks);
   var study = (d.study && typeof d.study === 'object' && !Array.isArray(d.study)) ? JSON.parse(JSON.stringify(d.study)) : {};
-  var out = { v: STATE_VERSION, settings: settings, records: rec.records, study: study, checks: checks, todos: todos };
+  var prepChecks = normPrepChecks(d.prepChecks);
+  var finalResult = normFinalResult(d.finalResult);
+  var out = {
+    v: STATE_VERSION, demo: false, settings: settings, records: rec.records, study: study,
+    checks: checks, prepChecks: prepChecks, finalResult: finalResult, todos: todos,
+    lastExportAt: (raw.exportedAt && !isNaN(new Date(raw.exportedAt).getTime())) ? String(raw.exportedAt) : null
+  };
 
   var singles = 0, fulls = 0, todoTotal = 0;
   out.records.forEach(function (r) { if (r.type === 'full') fulls++; else singles++; });
@@ -1472,6 +1964,9 @@ function normalizeImportedState(raw) {
       records: out.records.length, singles: singles, fulls: fulls,
       todos: todoTotal, todoDays: Object.keys(todos).length,
       checkDays: Object.keys(checks).length,
+      prepChecks: Object.keys(prepChecks).filter(function (k) { return prepChecks[k]; }).length,
+      finalResult: finalResult,
+      demo: d.demo === true,
       recorded: recordedCountOf(out.records),
       targetSum: Math.round(targetSum * 10) / 10
     },
@@ -1522,8 +2017,11 @@ function mergeImportedState(cur, imp) {
 function applyBackup(backup, mode) {
   if (!backup || !backup.state) return false;
   var imp = JSON.parse(JSON.stringify(backup.state));
+  /* 覆盖或合并前先给「当前档案」留一份单槽快照，误操作可撤销一次 */
+  takeSnapshot(mode === 'merge' ? '合并导入前' : '覆盖导入前');
   state = (mode === 'merge') ? mergeImportedState(state, imp) : imp;
-  save();
+  if (state.demo === true) state.demo = false;
+  if (!save()) { toast('导入内容已载入内存，但写入本机失败，请先导出备份'); }
   refresh();
   return true;
 }
@@ -1532,41 +2030,86 @@ function applyBackup(backup, mode) {
 function bpRow(k, v, cls) {
   return '<div class="bp-row' + (cls ? ' ' + cls : '') + '"><span class="bp-k">' + k + '</span><span class="bp-v">' + v + '</span></div>';
 }
+function signedDelta(d) {
+  if (!d) return '';
+  return '<span class="imp-delta ' + (d > 0 ? 'up' : 'down') + '">' + (d > 0 ? '+' : '') + d + '</span>';
+}
 function importSheet(backup) {
   var st = backup.stats, meta = backup.meta;
   var target = backup.state.settings;
+  var cur = state;
+  var curTodos = todoTotalOf(cur), impTodos = st.todos;
+  var curFulls = cur.records.filter(function (r) { return r.type === 'full'; }).length;
+  var curRec = cur.records.length;
+  var curTarget = targetSum();
+  var curSettings = cur.settings;
+  var demoNow = cur.demo === true;
   var mode = 'replace';
+  var impRange = examRangeOf(target);
+  var mergePreview = mergeImportedState(cur, backup.state);
+  var mergeAddRecords = mergePreview.records.length - cur.records.length;
+  var mergeAddTodos = todoTotalOf(mergePreview) - curTodos;
   var h = '<div class="sheet-title">导入数据</div>' +
-    '<div class="sheet-sub">' + (meta.exportedAt ? '备份时间 ' + fmtDateTime(meta.exportedAt) + ' · ' : '') +
-    '检测到成绩 ' + st.records + ' 条 · 事项 ' + st.todos + ' 个（' + st.todoDays + ' 天）</div>';
+    '<div class="sheet-sub">' + (meta.exportedAt ? '备份时间 ' + esc(fmtDateTime(meta.exportedAt)) + ' · ' : '') +
+    '请先核对下面「本机 → 备份」的差异，再选择方式</div>';
+  if (demoNow) {
+    h += '<div class="imp-warn">本机当前是示例数据，只能覆盖，不会把示例混入你的档案。</div>';
+  }
+  if (st.demo) h += '<div class="imp-warn">这份备份来自示例数据，不是真实成绩，请勿当作档案导入。</div>';
+  h += '<div class="imp-compare">' +
+    '<div class="imp-cmp-head"><span>对比项</span><span>本机</span><span>备份</span><span>变化</span></div>' +
+    '<div class="imp-cmp-row"><span>成绩记录</span><b>' + curRec + '</b><b>' + st.records + '</b>' + signedDelta(st.records - curRec) + '</div>' +
+    '<div class="imp-cmp-row"><span>完整测试</span><b>' + curFulls + '</b><b>' + st.fulls + '</b>' + signedDelta(st.fulls - curFulls) + '</div>' +
+    '<div class="imp-cmp-row"><span>待办事项</span><b>' + curTodos + '</b><b>' + impTodos + '</b>' + signedDelta(impTodos - curTodos) + '</div>' +
+    '<div class="imp-cmp-row"><span>已记录科目</span><b>' + recordedCount() + ' / 4</b><b>' + st.recorded + ' / 4</b>' + signedDelta(st.recorded - recordedCount()) + '</div>' +
+    '<div class="imp-cmp-row"><span>目标总分</span><b>' + (curTarget > 0 ? curTarget : '未设置') + '</b><b>' + (st.targetSum > 0 ? st.targetSum : '未设置') + '</b>' + signedDelta(st.targetSum - curTarget) + '</div>' +
+    '</div>';
   h += '<div class="backup-preview">';
-  h += bpRow('院校 / 科目', esc(target.school) + ' · ' + esc(target.major));
-  h += bpRow('目标总分', st.targetSum > 0 ? st.targetSum + ' / 500' : '未设置');
-  h += bpRow('成绩记录', st.records + ' 条（完整测试 ' + st.fulls + ' · 单科 ' + st.singles + '）');
-  h += bpRow('已记录科目', st.recorded + ' / 4');
+  h += bpRow('备份里的目标', esc(target.school) + ' · ' + esc(target.major) + ' · 目标总分 ' + (st.targetSum > 0 ? st.targetSum : '未设置'));
+  h += bpRow('备份里的日期', '初试 ' + fmtDotRange(impRange.start, impRange.end) + ' · ' +
+    (impRange.scoreDate ? '查分 ' + fmtDot(impRange.scoreDate) : '查分未设置'));
   backup.warnings.forEach(function (w) { h += bpRow('提示', esc(w), 'warn'); });
   h += '</div>';
   h += '<div class="field"><label>导入方式</label><div class="seg-btn" id="impMode">' +
-       '<button class="on" data-m="replace">覆盖导入</button><button data-m="merge">合并导入</button></div></div>';
-  h += '<div class="imp-note" id="impNote">覆盖：用备份替换本机现有成绩、事项和设置（建议先导出当前数据备份）。</div>';
-  h += '<button class="btn-primary" id="impOk">确认导入</button>' +
-       '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="impCancel">取消</button></div>' + sheetFoot();
+       '<button class="on" data-m="replace">覆盖导入</button><button data-m="merge"' + (demoNow ? ' disabled' : '') + '>合并导入</button></div></div>';
+  h += '<div class="imp-note" id="impNote"></div>';
+  h += '<button class="btn-primary" id="impOk">确认覆盖本机数据</button>' +
+       '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="impCancel">取消，不改动本机</button></div>' + sheetFoot();
   openSheet(h, function (root) {
+    var noteEl = root.querySelector('#impNote');
+    var okEl = root.querySelector('#impOk');
+    var notes = {
+      replace: '覆盖：用备份的 ' + st.records + ' 条成绩替换本机现有 ' + curRec + ' 条，同时替换待办、设置与日期。本机会先自动保存一份可撤销快照（仅保留最近一次）。',
+      merge: '合并：保留本机 ' + curRec + ' 条成绩和现有设置，将补充 ' + mergeAddRecords + ' 条成绩、' +
+        Math.max(0, mergeAddTodos) + ' 个待办，并保留备份里多出的打勾记录；同一 id 不重复。'
+    };
+    var labels = { replace: st.demo ? '确认导入示例（覆盖本机）' : '确认覆盖本机数据', merge: '确认合并导入' };
+    function syncMode() {
+      noteEl.textContent = notes[mode];
+      okEl.textContent = labels[mode];
+      okEl.classList.toggle('danger-btn', mode === 'replace');
+    }
     root.querySelectorAll('#impMode button').forEach(function (b) {
       b.onclick = function () {
         mode = b.getAttribute('data-m');
         root.querySelectorAll('#impMode button').forEach(function (x) { x.classList.remove('on'); });
         b.classList.add('on');
-        root.querySelector('#impNote').textContent = mode === 'merge'
-          ? '合并：保留本机现有设置与事项，补充备份中的成绩、打勾和缺少的事项。'
-          : '覆盖：用备份替换本机现有成绩、事项和设置（建议先导出当前数据备份）。';
+        syncMode();
       };
     });
+    syncMode();
     root.querySelector('#impOk').onclick = function () {
+      /* 两段式确认：覆盖是破坏性操作，第一次点只提醒，第二次才执行 */
+      if (mode === 'replace' && !okEl.getAttribute('data-armed')) {
+        okEl.setAttribute('data-armed', '1');
+        okEl.textContent = '再点一次，确认覆盖本机现有数据';
+        noteEl.textContent = '覆盖将替换本机现有 ' + curRec + ' 条成绩和全部设置；本机会先留一份快照，可在设置里撤销一次。';
+        return;
+      }
       if (!applyBackup(backup, mode)) { toast('导入失败'); return; }
       closeSheet();
       toast(mode === 'merge' ? '已合并备份 · 共 ' + state.records.length + ' 条成绩'
-        : '已导入 ' + state.records.length + ' 条成绩');
+        : '已导入 ' + state.records.length + ' 条成绩 · 可在设置撤销一次');
     };
     root.querySelector('#impCancel').onclick = closeSheet;
   });
@@ -1957,20 +2500,75 @@ function replaceRecord(obj) {
 /* 考试信息 */
 function examSheet() {
   var s = state.settings;
-  var h = '<div class="sheet-title">考试信息</div><div class="sheet-sub">改动会立即保存</div>' +
+  var cur = examRangeOf(s);
+  var h = '<div class="sheet-title">考试信息</div><div class="sheet-sub">初试日期决定首页阶段；查分日只影响考后的等待状态</div>' +
     '<div class="field"><label>目标院校 / 考试科目</label><div class="field-grid">' +
     '<input type="text" id="exSchool" value="' + esc(s.school) + '"><input type="text" id="exMajor" value="' + esc(s.major) + '"></div></div>' +
-    '<div class="field"><label>考试日期</label><input type="date" id="exDate" value="' + s.examDate + '"></div>' +
+    '<div class="field"><label>初试开始日期<span class="lab-opt">第 1 天</span></label><input type="date" id="exStart" value="' + cur.start + '"></div>' +
+    '<div class="field"><label>初试结束日期<span class="lab-opt">最后 1 天</span></label><input type="date" id="exEnd" value="' + cur.end + '"></div>' +
+    '<div class="field"><label>查分日期<span class="lab-opt">选填 · 出分后可填实际日期</span></label><input type="date" id="exScore" value="' + cur.scoreDate + '"></div>' +
+    '<div class="ex-preview" id="exPreview"></div>' +
+    '<div class="set-err" id="exErr" role="alert" hidden></div>' +
     '<button class="btn-primary" id="exSave">保存</button>' +
     '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" data-act="go-settings">去设置页调整目标</button></div>' + sheetFoot();
   openSheet(h, function (root) {
+    var startEl = root.querySelector('#exStart');
+    var endEl = root.querySelector('#exEnd');
+    var scoreEl = root.querySelector('#exScore');
+    var errEl = root.querySelector('#exErr');
+    var pvEl = root.querySelector('#exPreview');
+    function check(focus) {
+      var a = startEl.value, b = endEl.value, c = scoreEl.value;
+      var msg = '';
+      if (!validDateKey(a)) msg = '请选择有效的初试开始日期';
+      else if (!validDateKey(b)) msg = '请选择有效的初试结束日期';
+      else if (b < a) msg = '初试结束日期不能早于开始日期';
+      else if (dayDiff(a, b) > 6) msg = '初试通常只有 2 天，开始与结束日期请勿相隔超过 7 天';
+      else if (c && !validDateKey(c)) msg = '查分日期格式无效，请重新选择或留空';
+      else if (c && c <= b) msg = '查分日期应晚于初试结束日期（通常次年 2 月）';
+      errEl.textContent = msg;
+      errEl.hidden = !msg;
+      if (msg) {
+        if (focus) { (a && b && b < a ? endEl : (c ? scoreEl : startEl)).focus(); }
+        pvEl.textContent = '';
+        return false;
+      }
+      var ph = phaseOf(today(), { examStart: a, examEnd: b, scoreDate: c || '', examDate: a }, state.finalResult);
+      var desc = {
+        study: '备考中 · 距初试 ' + ph.toStart + ' 天',
+        sprint: '考前 2 天 · 距初试 ' + ph.toStart + ' 天',
+        exam: '初试进行中 · 第 ' + ph.dayIndex + '/' + ph.totalDays + ' 天',
+        post: '考后等成绩' + (ph.daysToScore ? ' · 距查分 ' + ph.daysToScore + ' 天' : ''),
+        result: '已到查分日 / 已有正式成绩'
+      };
+      pvEl.innerHTML = '保存后今天会进入：<b>' + desc[ph.key] + '</b>' +
+        (ph.key === 'sprint' ? '<br>首页将隐藏打卡与待办，只保留考前清单。' : '');
+      return true;
+    }
+    [startEl, endEl, scoreEl].forEach(function (inp) {
+      inp.addEventListener('input', function () { check(false); });
+      inp.addEventListener('change', function () { check(false); });
+    });
+    // 改开始日期时，若结束日期早于它，顺手把结束日期推到同一天，减少手工纠错
+    startEl.addEventListener('change', function () {
+      if (validDateKey(startEl.value) && (!validDateKey(endEl.value) || endEl.value < startEl.value)) endEl.value = startEl.value;
+      check(false);
+    });
+    check(false);
     root.querySelector('#exSave').onclick = function () {
+      if (!check(true)) return;
       var sch = root.querySelector('#exSchool').value.trim();
       var mj = root.querySelector('#exMajor').value.trim();
       state.settings.school = sch || DEFAULT_SETTINGS.school;
       state.settings.major = mj || DEFAULT_SETTINGS.major;
-      state.settings.examDate = root.querySelector('#exDate').value || DEFAULT_SETTINGS.examDate;
-      save(); refresh(); closeSheet(); toast('考试信息已更新');
+      state.settings.examStart = startEl.value;
+      state.settings.examEnd = endEl.value;
+      state.settings.examDate = startEl.value; /* 旧字段保留别名，兼容旧备份/旧调用 */
+      state.settings.scoreDate = scoreEl.value || '';
+      save(); refresh(); closeSheet();
+      var p = currentPhase();
+      var nm = { study: '备考', sprint: '考前 2 天', exam: '初试进行中', post: '考后等成绩', result: '成绩/结果' }[p.key];
+      toast('已保存 · 今天处于「' + nm + '」');
     };
   });
 }
@@ -1993,6 +2591,82 @@ function quickSheet() {
       };
     });
   });
+}
+
+/* 正式成绩：单独存档，只用于回看；不进入任何模考或单科曲线 */
+function finalSheet() {
+  var fr = state.finalResult;
+  var h = '<div class="sheet-title">' + (fr ? '调整初试正式成绩' : '记下初试正式成绩') + '</div>' +
+    '<div class="sheet-sub">正式成绩单独保存，只用于回看：不计入模考和单科曲线，也不改变「最近完整测试」与目标差距。</div>';
+  SUBJECTS.forEach(function (sj) {
+    h += '<div class="field"><label>' + sj.name + '<span class="lab-opt">满分 ' + sj.max + '</span></label>' +
+      '<div class="field-inline"><input type="number" inputmode="decimal" step="0.1" min="0" max="' + sj.max + '" id="fin_' + sj.key + '" ' +
+      'value="' + (fr && fr[sj.key] !== undefined ? fr[sj.key] : '') + '" placeholder="0–' + sj.max + '"><span class="unit">分</span></div></div>';
+  });
+  h += '<div class="set-err" id="finErr" role="alert" hidden></div>' +
+    '<button class="btn-primary" id="finSave">' + (fr ? '保存调整' : '保存正式成绩') + '</button>' +
+    (fr ? '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost danger" id="finDel">删除这份正式成绩</button></div>' : '') +
+    sheetFoot();
+  openSheet(h, function (root) {
+    var errEl = root.querySelector('#finErr');
+    function err(msg, focusEl) {
+      errEl.textContent = msg;
+      errEl.hidden = !msg;
+      if (msg && focusEl) focusEl.focus();
+      return false;
+    }
+    SUBJECTS.forEach(function (sj) {
+      var inp = root.querySelector('#fin_' + sj.key);
+      inp.addEventListener('input', function () { errEl.hidden = true; });
+    });
+    root.querySelector('#finSave').onclick = function () {
+      var out = { at: new Date().toISOString() };
+      for (var i = 0; i < SUBJECTS.length; i++) {
+        var sj = SUBJECTS[i];
+        var inp = root.querySelector('#fin_' + sj.key);
+        var raw = inp.value.trim();
+        if (raw === '') return err('请填写' + sj.name + '成绩（0–' + sj.max + '）', inp);
+        var v = num(raw);
+        if (v === null || v < 0 || v > sj.max) return err(sj.name + '成绩需在 0–' + sj.max + ' 之间，可填 0.1 的倍数', inp);
+        out[sj.key] = v;
+      }
+      state.finalResult = out;
+      if (!save()) return;
+      closeSheet();
+      refresh();
+      toast('已保存 · 正式成绩只用于回看');
+    };
+    var del = root.querySelector('#finDel');
+    if (del) del.onclick = function () {
+      state.finalResult = null;
+      if (!save()) return;
+      closeSheet();
+      refresh();
+      toast('已删除正式成绩 · 可随时重新记录');
+    };
+  });
+}
+
+/* 示例档案只读式隔离：要写入自己的成绩 / 待办 / 正式成绩前，先明确清空示例并快照，避免真假混在一起 */
+function withRealArchive(after) {
+  if (!state.demo) { if (after) after(); return; }
+  openSheet('<div class="sheet-title">先开始你自己的档案</div>' +
+    '<div class="sheet-sub">当前是示例数据（成绩和待办都是虚构的），不能直接用来记你的成绩或待办。</div>' +
+    '<div class="imp-warn">继续会先保存一份示例快照，然后清空示例成绩、待办和打卡，换成空白档案；目标分、院校和考试日期恢复为默认值，可在设置里改。示例快照可在「设置 → 撤销上次操作」找回。</div>' +
+    '<button class="btn-primary" id="srGo">清空示例，开始记录我的数据</button>' +
+    '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="srCancel">再看看示例</button></div>' + sheetFoot(),
+    function (root) {
+      root.querySelector('#srGo').onclick = function () {
+        takeSnapshot('清空示例数据前');
+        state = emptyState();
+        save();
+        closeSheet();
+        refresh();
+        toast('示例已清空 · 现在记录的都是你自己的数据');
+        if (after) after();
+      };
+      root.querySelector('#srCancel').onclick = closeSheet;
+    });
 }
 
 /* ── 交互 ─────────────────────────────────────────────── */
@@ -2082,12 +2756,21 @@ function bind() {
     var dk = el.getAttribute('data-d') || today();
 
     switch (act) {
-      case 'todo-toggle': toggleTodo(dk, el.getAttribute('data-id')); break;
+      case 'todo-toggle': {
+        var tid = el.getAttribute('data-id');
+        withRealArchive(function () { toggleTodo(dk, tid); });
+        break;
+      }
       case 'todo-edit':
-      case 'todo-add': todoSheet(dk, el.getAttribute('data-id')); break;
+      case 'todo-add': {
+        var teid = el.getAttribute('data-id');
+        withRealArchive(function () { todoSheet(dk, teid); });
+        break;
+      }
       case 'pick-subject':
         trendKey = el.getAttribute('data-key');
         trendSel = null;
+        subjectSource = 'all';
         switchTab('scores');
         break;
       case 'go-scores':
@@ -2098,9 +2781,11 @@ function bind() {
         break;
       case 'plan-toggle': {
         var pk = el.getAttribute('data-key');
-        toggleCheck(dk, pk);
-        renderPlan();
-        toast(checksOf(dk)[pk] ? SUBJECT_MAP[pk].name + ' 已完成' : SUBJECT_MAP[pk].name + ' 取消完成');
+        withRealArchive(function () {
+          toggleCheck(dk, pk);
+          renderPlan();
+          toast(checksOf(dk)[pk] ? SUBJECT_MAP[pk].name + ' 已完成' : SUBJECT_MAP[pk].name + ' 取消完成');
+        });
         break;
       }
       case 'open-record': {
@@ -2111,6 +2796,12 @@ function bind() {
       }
       case 'trend':
         trendKey = el.getAttribute('data-key');
+        trendSel = null;
+        subjectSource = 'all';
+        renderTrend();
+        break;
+      case 'subject-source':
+        subjectSource = el.getAttribute('data-source') || 'all';
         trendSel = null;
         renderTrend();
         break;
@@ -2128,18 +2819,29 @@ function bind() {
         break;
       }
       case 'exam-edit': examSheet(); break;
+      case 'prep-toggle': {
+        var pid = el.getAttribute('data-id');
+        state.prepChecks = state.prepChecks || {};
+        if (state.prepChecks[pid]) delete state.prepChecks[pid]; else state.prepChecks[pid] = true;
+        save();
+        renderSprintPrep();
+        break;
+      }
+      case 'final-edit': withRealArchive(finalSheet); break;
+      case 'start-real': withRealArchive(null); break;
       case 'data-export': exportData(); break;
       case 'data-import': pickImportFile(); break;
-      case 'seed':
-        state = seed(); save(); refresh(); toast('已载入示例数据');
-        break;
+      case 'seed': confirmSeed(); break;
+      case 'snapshot-restore': confirmRestoreSnapshot(); break;
       case 'wipe':
         openSheet('<div class="sheet-title">清空全部数据</div>' +
-          '<div class="sheet-sub">学习记录、成绩、事项和设置都会被删除，无法恢复</div>' +
+          '<div class="sheet-sub">成绩 ' + state.records.length + ' 条、待办 ' + todoCount() + ' 个和设置都会被删除。' +
+          '删除前会自动保存一份当前档案快照，可在设置里撤销一次；建议先「导出数据」。</div>' +
           '<button class="btn-primary" id="wpOk" style="background:linear-gradient(150deg,rgba(255,69,58,.95),rgba(255,120,110,.9));box-shadow:0 8px 22px rgba(255,69,58,.3)">确认清空</button>' +
           '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="wpCancel">取消</button></div>', function (root) {
             root.querySelector('#wpOk').onclick = function () {
-              state = { v: STATE_VERSION, settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), records: [], study: {}, checks: {}, todos: {} };
+              takeSnapshot('清空全部数据前');
+              state = emptyState();
               save(); refresh(); closeSheet(); toast('已清空');
             };
             root.querySelector('#wpCancel').onclick = closeSheet;
@@ -2148,8 +2850,8 @@ function bind() {
     }
   });
 
-  document.getElementById('addRecordBtn').onclick = function () { recordSheet(null); };
-  document.getElementById('quickAdd').onclick = quickSheet;
+  document.getElementById('addRecordBtn').onclick = function () { withRealArchive(function () { recordSheet(null); }); };
+  document.getElementById('quickAdd').onclick = function () { withRealArchive(quickSheet); };
   document.getElementById('sheetBackdrop').onclick = closeSheet;
   document.getElementById('calPrev').onclick = function () { shiftMonth(-1); };
   document.getElementById('calNext').onclick = function () { shiftMonth(1); };
@@ -2164,37 +2866,67 @@ function bind() {
     if (!k) return;
     var s = state.settings;
     var isTarget = k.charAt(0) === 't' && k.charAt(1) === '_';
-    if (k === 'examDate') {
-      if (!el.value) return;
-      s.examDate = el.value;
-    } else if (k === 'salaryGoal') {
-      s.salaryGoal = el.value.trim() || DEFAULT_SETTINGS.salaryGoal;
+    if (k === 'salaryGoal') {
+      s.salaryGoal = el.value.trim().slice(0, 12);
+      save(); renderTop();
+    } else if (k === 'targetTotal') {
+      var rawT = el.value.trim();
+      if (rawT === '') { setFieldError('total', '请输入目标总分（0–500）'); return; }
+      var vT = num(rawT);
+      if (vT === null || vT < 0 || vT > 500) { setFieldError('total', '目标总分需在 0–500 之间'); return; }
+      var parts = distributeTotal(vT);
+      if (!parts) { setFieldError('total', '请先在下面给至少一科填一个正数目标，再改总分'); return; }
+      s.targets = parts;
+      setFieldError('total', '');
+      SUBJECTS.forEach(function (sj) {
+        var inp = document.querySelector('[data-set="t_' + sj.key + '"]');
+        if (inp) inp.value = parts[sj.key];
+        setFieldError('t_' + sj.key, '');
+      });
+      save(); renderTop();
     } else if (isTarget) {
       var sk = k.slice(2);
-      var v = num(el.value);
-      s.targets[sk] = v === null ? 0 : clamp(v, 0, SUBJECT_MAP[sk].max);
+      var sj = SUBJECT_MAP[sk];
+      var rawS = el.value.trim();
+      if (rawS === '') { setFieldError(k, '请填 0–' + sj.max + '（0 表示不设目标）'); return; }
+      var v = num(rawS);
+      if (v === null || v < 0 || v > sj.max) { setFieldError(k, sj.name + '目标需在 0–' + sj.max + ' 之间'); return; }
+      setFieldError(k, '');
+      s.targets[sk] = v;
+      save();
+      var tt = document.getElementById('targetTotalInput');
+      if (tt) tt.value = targetSum();
+      renderTop();
     }
-    save();
-    if (isTarget) {
-      /* 目标总分即时更新，不必等输入框失焦后整页重渲染 */
-      var tt = document.getElementById('targetTotal');
-      if (tt) tt.innerHTML = targetSum() + '<span style="font-weight:500">/500</span>';
-    }
-    renderTop();
   });
   document.addEventListener('change', function (e) {
     var el = e.target;
     if (!el || !el.getAttribute) return;
     var k = el.getAttribute('data-set');
     if (!k) return;
-    if (k.charAt(0) === 't' && k.charAt(1) === '_') {
-      /* 失焦时把输入回填成 clamp 后的真实值（超满分会被截断） */
+    if (k === 'targetTotal') {
+      /* 失焦：无效输入恢复为最后一次保存的有效目标总分 */
+      setFieldError('total', '');
+      el.value = targetSum();
+      SUBJECTS.forEach(function (sj) {
+        var inp = document.querySelector('[data-set="t_' + sj.key + '"]');
+        if (inp) inp.value = num(state.settings.targets[sj.key]) || 0;
+        setFieldError('t_' + sj.key, '');
+      });
+    } else if (k.charAt(0) === 't' && k.charAt(1) === '_') {
+      setFieldError(k, '');
       el.value = num(state.settings.targets[k.slice(2)]) || 0;
+    } else if (k === 'salaryGoal' && !el.value.trim()) {
+      el.value = '';
     }
   });
 
   window.addEventListener('storage', function (ev) {
-    if (ev.key === STORE_KEY) { state = load(); refresh(); }
+    if (ev.key === STORE_KEY) {
+      var ld = loadState();
+      if (ld.status === 'ok') { state = ld.state; refresh(); }
+      else if (ld.status === 'empty') { state = emptyState(); refresh(); }
+    }
   });
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) {
@@ -2236,32 +2968,109 @@ function setView(k) {
 
 /* ── 启动 ─────────────────────────────────────────────── */
 var lastDay = today();
-function boot() {
-  if (!localStorage.getItem(STORE_KEY)) {
-    state = seed();
-    save();
-  } else {
-    state = load();
-    save();          // 把迁移（版本升级、院校变更）结果落盘
+var appStarted = false;
+function proceedBoot() {
+  if (!appStarted) {
+    if (!calView) calView = today().slice(0, 7);
+    if (!selDay) selDay = today();
+    bind();
+    appStarted = true;
+    setInterval(function () {
+      var t = today();
+      if (t !== lastDay) { lastDay = t; if (!sheetOpen) refresh(); }
+    }, 30000);
   }
-  if (!calView) calView = today().slice(0, 7);
-  if (!selDay) selDay = today();
-  bind();
   switchTab('today');
-  setInterval(function () {
-    var t = today();
-    if (t !== lastDay) { lastDay = t; if (!sheetOpen) refresh(); }
-  }, 30000);
+}
+/* 存档损坏 / 存储不可用时的恢复界面：绝不自动覆盖原始存档 */
+function showRecovery(raw, blockedMsg) {
+  var app = document.querySelector('.app');
+  var rec = document.getElementById('recovery');
+  if (app) app.hidden = true;
+  rec.hidden = false;
+  if (blockedMsg) {
+    rec.innerHTML = '<div class="recovery-card"><div class="recovery-badge" aria-hidden="true">!</div>' +
+      '<h1>暂时读不到本机存储</h1>' +
+      '<p class="recovery-p">' + esc(blockedMsg) + '</p>' +
+      '<p class="recovery-p">数据没有被改动。允许本站使用浏览器存储（或退出无痕模式）后刷新页面即可。</p>' +
+      '<button class="btn-primary" id="recReload">重新加载</button></div>';
+    rec.querySelector('#recReload').onclick = function () { location.reload(); };
+    return;
+  }
+  rec.innerHTML = '<div class="recovery-card"><div class="recovery-badge" aria-hidden="true">!</div>' +
+    '<h1>本机存档读取失败</h1>' +
+    '<p class="recovery-p">这份存档不是有效的 JSON 或结构异常（' + raw.length + ' 个字符）。在你看懂并选择处理方式前，它<b>不会被自动覆盖</b>。</p>' +
+    '<p class="recovery-p">如果你之前导出过备份，可以清空后重新加载页面，再用「设置 → 导入数据」恢复。</p>' +
+    '<div class="recovery-actions">' +
+    '<button class="btn-primary" id="recDownload">先下载原始存档文本</button>' +
+    '<button class="btn-ghost danger" id="recFresh">清空损坏存档，用空白档案重新开始</button>' +
+    '</div>' +
+    '<p class="recovery-small">「重新开始」只删除这份损坏的当前存档，需要再点一次确认；在此之前原始文本不会被改动。</p></div>';
+  rec.querySelector('#recDownload').onclick = function () {
+    try {
+      var blob = new Blob([raw], { type: 'text/plain;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'kaoyan-workbench-raw-' + nowStamp() + '.txt';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); URL.revokeObjectURL(url); }, 1500);
+    } catch (e) {
+      openSheet('<div class="sheet-title">请手动保存原始存档</div><div class="sheet-sub">下面是你本机存档的原始文本，可以全选复制到备忘录或电脑里再处理。</div><textarea class="raw-box" readonly>' + esc(raw) + '</textarea>' + sheetFoot());
+    }
+  };
+  var freshBtn = rec.querySelector('#recFresh');
+  var armed = false;
+  freshBtn.onclick = function () {
+    if (!armed) {
+      armed = true;
+      freshBtn.textContent = '再点一次：确认清空损坏存档并重新开始';
+      freshBtn.classList.add('danger-btn');
+      return;
+    }
+    try { localStorage.removeItem(STORE_KEY); } catch (e) { alert('浏览器不允许清除存储，请手动在站点设置里清除本站数据。'); return; }
+    recoveryRaw = null;
+    state = emptyState();
+    save();
+    rec.hidden = true;
+    if (app) app.hidden = false;
+    proceedBoot();
+    toast('已用空白档案重新开始');
+  };
+  bind();
+  appStarted = true;
+  window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sheetOpen) closeSheet(); });
+}
+
+function boot() {
+  var res;
+  try { res = loadState(); }
+  catch (e) { showRecovery(null, '浏览器禁止了本机存储（LocalStorage），可能是无痕模式、站点数据被禁用或存储空间已满。'); return; }
+  if (res.status === 'corrupt') {
+    recoveryRaw = res.raw;
+    showRecovery(res.raw);
+    return;
+  }
+  if (res.status === 'ok') {
+    state = res.state;
+    save();            // 把迁移（版本升级、字段补齐）结果落盘
+  } else {
+    state = emptyState();  // 首次打开或本机为空：给空白档案，不再擅自塞入示例数据
+    save();                // 即使写入失败也继续渲染；后续写入失败会 toast 提示
+  }
+  proceedBoot();
 }
 
 /* 调试 / 自动化挂钩（不影响正常使用） */
 window.KY = {
+  APP_VERSION: APP_VERSION,
   get state() { return state; }, save: save, load: load, seed: seed, refresh: refresh,
   reload: function () { state = load(); save(); refresh(); return state; },
   today: today, keyOf: keyOf, addDays: addDays, dayDiff: dayDiff,
   toggleTodo: toggleTodo, setTodos: setTodos, todosOf: todosOf, todoCount: todoCount,
   toggleCheck: toggleCheck, checksOf: checksOf, currentPhase: currentPhase,
-  weakestSubject: weakestSubject, PHASES: PHASES,
+  weakestSubject: weakestSubject,
   switchTab: switchTab, updateTabIndicator: updateTabIndicator, subjectSeries: subjectSeries, totalSeries: totalSeries,
   latestTotal: latestTotal, targetSum: targetSum,
   recordedCount: recordedCount, subjectStat: subjectStat, latestScoredSubject: latestScoredSubject,
