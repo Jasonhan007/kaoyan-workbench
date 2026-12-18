@@ -110,13 +110,12 @@ function partsStat(key, raw) {
 }
 
 var DEFAULT_SETTINGS = {
-  school: '武汉理工大学',
+  school: '南京邮电大学',
   major: '数二英二',
-  salaryGoal: '20w',
   // examDate 保留给旧版本备份做兼容，始终与 examStart 同步
-  examDate: '2026-12-19',
-  examStart: '2026-12-19',
-  examEnd: '2026-12-20',
+  examDate: '2027-12-18',
+  examStart: '2027-12-18',
+  examEnd: '2027-12-19',
   scoreDate: '',
   targets: { politics: 65, english: 65, math: 120, cs408: 105 }
 };
@@ -260,9 +259,9 @@ function normTodos(t) {
 
 /* ── 持久化 ───────────────────────────────────────────── */
 var state = null;
-var STATE_VERSION = 3;
+var STATE_VERSION = 4;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '0.3';
+var APP_VERSION = '0.4';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
@@ -334,6 +333,20 @@ function migrate(d) {
     if (d.demo === undefined && looksLikeLegacySeed(d)) d.demo = true;
     d.v = 3;
   }
+  if (v < 4) {
+    var s4 = d.settings || (d.settings = {});
+    // 仅在仍是旧默认值时替换，避免覆盖用户自己改过的院校与考试日期
+    if (s4.school === '武汉理工大学') s4.school = '南京邮电大学';
+    if (s4.examStart === '2026-12-19' && s4.examEnd === '2026-12-20') {
+      s4.examStart = '2027-12-18';
+      s4.examEnd = '2027-12-19';
+      s4.examDate = '2027-12-18';
+      s4.scoreDate = '';
+    }
+    // 「目标年薪」功能已移除
+    delete s4.salaryGoal;
+    d.v = 4;
+  }
   return d;
 }
 
@@ -350,6 +363,7 @@ function normalizeState(d) {
   delete d.settings.targetTotal;
   delete d.settings.dailyGoalMin;
   delete d.settings.dailySubjectMin;
+  delete d.settings.salaryGoal;
   var s = d.settings;
   if (!validDateKey(s.examStart)) s.examStart = validDateKey(s.examDate) ? s.examDate : DEFAULT_SETTINGS.examStart;
   if (!validDateKey(s.examEnd) || s.examEnd < s.examStart) {
@@ -1643,7 +1657,6 @@ function renderDayDetail() {
 /* ── 设置页 ───────────────────────────────────────────── */
 var SET_ICO = {
   school: '<path d="M3 9.2 12 4.5l9 4.7-9 4.7-9-4.7Z"/><path d="M6.2 11.4v4.4c0 1.6 2.6 2.8 5.8 2.8s5.8-1.2 5.8-2.8v-4.4"/><path d="M21 9.2v5.2"/>',
-  salary: '<path d="M8 5.5 12 11l4-5.5"/><path d="M12 11v7.5"/><path d="M8 13h8"/><path d="M8 16h8"/>',
   date: '<rect x="3.5" y="5.5" width="17" height="15" rx="4.2"/><path d="M3.5 10.5h17M8.5 3.5v4M15.5 3.5v4"/>',
   export: '<path d="M12 4v10.5"/><path d="m8 7.5 4-3.5 4 3.5"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/>',
   import: '<path d="M12 15V4.5"/><path d="m8 11.5 4 3.5 4-3.5"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/>',
@@ -1674,9 +1687,6 @@ function renderSettings() {
        '<div class="set-lb">考试与查分日期<small>初试 ' + fmtDotRange(r.start, r.end) + ' · ' +
        (r.scoreDate ? '查分 ' + fmtDot(r.scoreDate) : '查分日期未设置') + '</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
-  h += '<div class="set-row">' + setIcon('salary', '#E07B00') +
-       '<div class="set-lb">目标年薪<small>只作个人纪念，首页不再展示</small></div><div class="set-field">' +
-       '<input type="text" data-set="salaryGoal" value="' + esc(s.salaryGoal) + '" placeholder="20w" style="width:82px"></div></div>';
   h += '</div></div>';
 
   h += '<div class="set-group"><h3>四科目标分数<span class="set-badge">已记录 ' + recordedCount() + '/' + SUBJECTS.length + ' 科</span></h3><div class="set-list">';
@@ -1924,7 +1934,6 @@ function normalizeImportedState(raw) {
   var settings = {
     school: (typeof src.school === 'string' && src.school.trim()) ? src.school.trim().slice(0, 24) : DEFAULT_SETTINGS.school,
     major: (typeof src.major === 'string' && src.major.trim()) ? src.major.trim().slice(0, 24) : DEFAULT_SETTINGS.major,
-    salaryGoal: (typeof src.salaryGoal === 'string' && src.salaryGoal.trim()) ? src.salaryGoal.trim().slice(0, 12) : DEFAULT_SETTINGS.salaryGoal,
     examDate: impStart,
     examStart: impStart,
     examEnd: impEnd,
@@ -2866,10 +2875,7 @@ function bind() {
     if (!k) return;
     var s = state.settings;
     var isTarget = k.charAt(0) === 't' && k.charAt(1) === '_';
-    if (k === 'salaryGoal') {
-      s.salaryGoal = el.value.trim().slice(0, 12);
-      save(); renderTop();
-    } else if (k === 'targetTotal') {
+    if (k === 'targetTotal') {
       var rawT = el.value.trim();
       if (rawT === '') { setFieldError('total', '请输入目标总分（0–500）'); return; }
       var vT = num(rawT);
@@ -2916,8 +2922,6 @@ function bind() {
     } else if (k.charAt(0) === 't' && k.charAt(1) === '_') {
       setFieldError(k, '');
       el.value = num(state.settings.targets[k.slice(2)]) || 0;
-    } else if (k === 'salaryGoal' && !el.value.trim()) {
-      el.value = '';
     }
   });
 
