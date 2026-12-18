@@ -120,6 +120,11 @@ var DEFAULT_SETTINGS = {
   targets: { politics: 65, english: 65, math: 120, cs408: 105 }
 };
 var MAX_TODOS = 5; // 每天最多事项数
+var MAX_MILESTONES = 40; // 重要日程最多条数
+var MAX_MILESTONE_TITLE = 24;
+var MAX_MILESTONE_NOTE = 80;
+/* 常用考研节点：只用作名称快捷填入，日期由用户按官方通知自行填写 */
+var MILESTONE_TPL = ['考研报名', '网上确认', '准考证打印', '初试', '成绩查询', '复试', '调剂'];
 /* 考前最小清单（仅考前 2 天展示，勾选状态轻量持久化） */
 var EXAM_PREP = [
   { id: 'admit',      text: '准考证：打印好，或保存好电子版' },
@@ -203,6 +208,11 @@ function seed() {
     prepChecks: {},
     finalResult: null,
     lastExportAt: '',
+    milestones: [
+      { id: uid(), title: '网上确认', date: keyOf(addDays(t, 20)), note: '示例：按报考点要求上传材料' },
+      { id: uid(), title: '准考证打印', date: keyOf(addDays(t, 80)), note: '示例：考前下载并打印' },
+      { id: uid(), title: '成绩查询', date: keyOf(addDays(t, 150)), note: '示例：以官方通知为准' }
+    ],
     settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
     records: [
       { id: uid(), date: back(100), type: 'single', subject: 'math', score: 88 },
@@ -257,11 +267,55 @@ function normTodos(t) {
   return out;
 }
 
+/* 重要日程归一化：兼容缺失/损坏字段，去重 id，按日期升序 */
+function normMilestones(v) {
+  var out = [], seen = {};
+  (Array.isArray(v) ? v : []).forEach(function (x) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return;
+    var title = typeof x.title === 'string'
+      ? x.title.trim().replace(/\s+/g, ' ').slice(0, MAX_MILESTONE_TITLE) : '';
+    if (!title || !validDateKey(x.date)) return;
+    var id = (typeof x.id === 'string' && x.id && !seen[x.id]) ? x.id : uid();
+    seen[id] = true;
+    out.push({
+      id: id, title: title, date: x.date,
+      note: typeof x.note === 'string' ? x.note.trim().slice(0, MAX_MILESTONE_NOTE) : ''
+    });
+  });
+  out.sort(milestoneOrder);
+  return out.slice(0, MAX_MILESTONES);
+}
+function milestoneOrder(a, b) {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  return a.title < b.title ? -1 : (a.title > b.title ? 1 : 0);
+}
+function sortedMilestones() {
+  return (state && Array.isArray(state.milestones) ? state.milestones : []).slice().sort(milestoneOrder);
+}
+function upcomingMilestones() {
+  var t = today();
+  return sortedMilestones().filter(function (m) { return m.date >= t; });
+}
+function nextMilestone() {
+  var up = upcomingMilestones();
+  return up.length ? up[0] : null;
+}
+function milestoneDuplicate(title, date, exceptId) {
+  var key = title.toLowerCase() + '\u0000' + date;
+  return sortedMilestones().some(function (m) {
+    return m.id !== exceptId && (m.title.toLowerCase() + '\u0000' + m.date) === key;
+  });
+}
+function fmtMilestoneDate(dk) {
+  var d = parseKey(dk);
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日 · ' + WD[d.getDay()];
+}
+
 /* ── 持久化 ───────────────────────────────────────────── */
 var state = null;
-var STATE_VERSION = 5;
+var STATE_VERSION = 6;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '0.5';
+var APP_VERSION = '0.6';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
@@ -269,7 +323,7 @@ var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 function emptyState() {
   return {
     v: STATE_VERSION, demo: false, settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
-    records: [], study: {}, checks: {}, todos: {}, prepChecks: {}, finalResult: null, lastExportAt: ''
+    records: [], study: {}, checks: {}, todos: {}, prepChecks: {}, finalResult: null, lastExportAt: '', milestones: []
   };
 }
 
@@ -357,6 +411,11 @@ function migrate(d) {
     }
     d.v = 5;
   }
+  if (v < 6) {
+    // v0.6 新增自定义重要日程；旧档案补为空数组，不预置任何虚构日期
+    if (!Array.isArray(d.milestones)) d.milestones = [];
+    d.v = 6;
+  }
   return d;
 }
 
@@ -386,6 +445,7 @@ function normalizeState(d) {
   d.study = d.study && typeof d.study === 'object' ? d.study : {};
   d.checks = d.checks && typeof d.checks === 'object' ? d.checks : {};
   d.todos = normTodos(d.todos);
+  d.milestones = normMilestones(d.milestones);
   d.prepChecks = normPrepChecks(d.prepChecks);
   d.finalResult = normFinalResult(d.finalResult);
   d.lastExportAt = typeof d.lastExportAt === 'string' ? d.lastExportAt : '';
@@ -942,7 +1002,7 @@ function renderTop() {
   if (db) {
     db.hidden = !state.demo;
     var dt = db.querySelector('.demo-txt');
-    if (dt) dt.textContent = '示例数据 · 成绩与事项均为虚构，不是你的记录';
+    if (dt) dt.textContent = '示例数据 · 成绩、事项与日程均为虚构，不是你的记录';
   }
   var qa = document.getElementById('quickAdd');
   if (qa) qa.hidden = (curTab === 'today' && ph.key !== 'study');
@@ -1337,9 +1397,55 @@ function recordRowHTML(r) {
     '<div class="d">' + fmtShort(r.date) + '</div></div></div>';
 }
 
+/* ── 重要日程（报名 / 确认 / 准考证 / 查分 / 复试等自定义节点） ── */
+function milestoneRowHTML(m) {
+  var d = parseKey(m.date), diff = dayDiff(today(), m.date);
+  var rel = diff > 0 ? diff + ' 天后' : (diff === 0 ? '今天' : '已过 ' + (-diff) + ' 天');
+  return '<button class="ms-item' + (diff < 0 ? ' is-past' : '') + '" data-act="milestone-edit" data-id="' + esc(m.id) + '">' +
+    '<span class="ms-date"><b class="num">' + d.getDate() + '</b><small>' + (d.getMonth() + 1) + ' 月</small></span>' +
+    '<span class="ms-item-main"><span class="ms-item-title">' + esc(m.title) + '</span>' +
+    '<span class="ms-item-sub">' + fmtMilestoneDate(m.date) + (m.note ? ' · ' + esc(m.note) : '') + '</span></span>' +
+    '<span class="ms-days' + (diff === 0 ? ' is-today' : '') + '">' + rel + '</span></button>';
+}
+function renderMilestones() {
+  var box = document.getElementById('milestonesCard');
+  if (!box) return;
+  var ph = currentPhase();
+  var all = sortedMilestones();
+  var upcoming = upcomingMilestones();
+  /* 考后阶段没有自定义节点时保持页面清淡；只要还有即将到来的节点就继续显示 */
+  if (!upcoming.length && ph.key !== 'study' && ph.key !== 'sprint') { box.innerHTML = ''; return; }
+  var h = '<div class="card ms-card">' +
+    '<div class="card-head"><h2 class="card-title">重要日程</h2>' +
+    '<button class="btn-ghost sm" data-act="milestone-list">管理' + (all.length ? ' ' + all.length : '') + '</button></div>';
+  if (!upcoming.length) {
+    h += '<div class="empty-box ms-empty">' + (all.length
+      ? '暂无即将到来的日程<br>已过去的节点可在「管理」里回看或修改'
+      : '还没有自定义日程<br>报名、确认、准考证、查分、复试都能记在这里') + '</div>' +
+      '<div class="btn-row"><button class="btn-ghost" data-act="milestone-new">＋ 添加日程</button></div>';
+  } else {
+    var next = upcoming[0], days = dayDiff(today(), next.date);
+    h += '<button class="ms-next' + (days === 0 ? ' is-today' : '') + (days > 0 && days <= 7 ? ' is-soon' : '') +
+      '" data-act="milestone-edit" data-id="' + esc(next.id) + '">' +
+      '<span class="ms-next-main"><span class="ms-next-k">' + (days === 0 ? '就是今天' : '下一个节点') + '</span>' +
+      '<span class="ms-next-title">' + esc(next.title) + '</span>' +
+      '<span class="ms-next-date">' + fmtMilestoneDate(next.date) + (next.note ? ' · ' + esc(next.note) : '') + '</span></span>' +
+      '<span class="ms-next-num' + (days === 0 ? ' is-today' : '') + '">' +
+      (days === 0 ? '<span class="v"><b>今天</b></span>' : '<span class="v"><b class="num">' + days + '</b><small>天后</small></span>') +
+      '</span></button>';
+    if (upcoming.length > 1) {
+      h += '<div class="ms-list">' + upcoming.slice(1, 3).map(milestoneRowHTML).join('') + '</div>';
+      if (upcoming.length > 3) h += '<div class="ms-more">还有 ' + (upcoming.length - 3) + ' 个节点，点「管理」查看全部</div>';
+    }
+  }
+  h += '</div>';
+  box.innerHTML = h;
+}
+
 function renderToday() {
   var ph = currentPhase();
   renderCountdown();
+  renderMilestones();
   if (ph.key === 'study') {
     renderPlan();      /* 含待办分区：只在正常备考阶段出现 */
     renderGap();
@@ -1565,6 +1671,163 @@ function renderTypeTrend() {
   box.innerHTML = h;
 }
 
+/* ── 强弱项分析：从成绩与题型记录生成下一步建议 ─────────── */
+function rateTier(rate) {
+  if (rate < 60) return { key: 'low', label: '薄弱' };
+  if (rate < 85) return { key: 'mid', label: '待加强' };
+  return { key: 'good', label: '较稳' };
+}
+function subjectMomentumData() {
+  return SUBJECTS.map(function (sj) {
+    var pts = subjectSeries(sj.key);
+    var last = pts.length ? pts[pts.length - 1] : null;
+    var prev = pts.length >= 2 ? pts[pts.length - 2] : null;
+    return {
+      key: sj.key, name: sj.name, color: sj.color, count: pts.length,
+      last: last, prev: prev, delta: prev ? round1(last.value - prev.value) : null
+    };
+  });
+}
+function analysisData() {
+  var allTypes = [];
+  SUBJECTS.forEach(function (sj) {
+    typeTrendData(sj.key).forEach(function (row) {
+      var pts = row.pts;
+      if (!pts.length) return;
+      var last = pts[pts.length - 1], prev = pts.length >= 2 ? pts[pts.length - 2] : null;
+      allTypes.push({
+        subject: sj.key, subjectName: sj.name, color: sj.color, q: row.q, max: row.max,
+        last: last, prev: prev, delta: prev ? round1(last.value - prev.value) : null,
+        tier: rateTier(last.value)
+      });
+    });
+  });
+  allTypes.sort(function (a, b) {
+    if (a.last.value !== b.last.value) return a.last.value - b.last.value;
+    return b.max - a.max;
+  });
+  var weakTypes = allTypes.filter(function (w) { return w.tier.key !== 'good'; });
+  var strongTypes = allTypes.filter(function (w) { return w.tier.key === 'good'; }).sort(function (a, b) {
+    if (b.last.value !== a.last.value) return b.last.value - a.last.value;
+    return b.max - a.max;
+  });
+  var momentum = subjectMomentumData();
+  var withDelta = momentum.filter(function (m) { return m.delta !== null; });
+  var improved = withDelta.slice().sort(function (a, b) { return b.delta - a.delta; })[0] || null;
+  var declined = withDelta.slice().sort(function (a, b) { return a.delta - b.delta; })[0] || null;
+  if (improved && improved.delta <= 0) improved = null;
+  if (declined && declined.delta >= 0) declined = null;
+  return {
+    allTypes: allTypes, weakTypes: weakTypes, strongTypes: strongTypes,
+    momentum: momentum, withDelta: withDelta, improved: improved, declined: declined
+  };
+}
+function renderAnalysis() {
+  var box = document.getElementById('analysisCard');
+  if (!box) return;
+  var ana = analysisData(), weak = ana.weakTypes, strong = ana.strongTypes, all = ana.allTypes, withDelta = ana.withDelta;
+  var n = recordedCount();
+  var h = '<div class="card ana-card">' +
+    '<div class="card-head"><h2 class="card-title">强弱项分析</h2><span class="card-hint">' +
+    (all.length || withDelta.length ? '自动分析 · 基于现有记录' : '记录成绩后自动分析') + '</span></div>';
+
+  /* 结论先行：只给一条下一阶段最该做的事 */
+  var kicker = '下一阶段最该补', title = '', desc = '';
+  if (weak.length) {
+    var w = weak[0];
+    title = '优先补「' + esc(w.subjectName) + ' · ' + esc(w.q.name) + '」';
+    desc = '最近 <b>' + w.last.got + '/' + w.max + '</b>，得分率 <b>' + w.last.value + '%</b>，属于' + w.tier.label + '题型。';
+    if (w.delta === null) desc += '目前只有 1 次题型记录，先把这一类题的做法巩固下来。';
+    else if (w.delta <= -5) desc += '较上次下降 ' + Math.abs(w.delta) + ' 个百分点，建议先回看错题、找出失分原因。';
+    else if (w.delta >= 5) desc += '较上次提高 ' + w.delta + ' 个百分点，继续保持，再集中补一补同类题。';
+    else desc += '与上次接近，建议再做一组同类题巩固。';
+  } else if (all.length) {
+    var low = all[0];
+    kicker = '当前判断';
+    if (low.last.value >= 100) {
+      title = '题型没有明显短板';
+      desc = '各题型最近一次都是满分，保持手感，隔几天回顾一次错题就好。';
+    } else {
+      title = '暂时没有明显薄弱题型';
+      desc = '各题型最近得分率都不低于 85%；相对最低的是「' + esc(low.subjectName) + ' · ' + esc(low.q.name) + '」' +
+        low.last.value + '%。保持节奏，下一阶段重点看下面有没有退步科目。';
+    }
+  } else if (n === 0) {
+    kicker = '开始记录';
+    title = '还没有可分析的科目';
+    desc = '先记录单科成绩或一次完整测试；记录单科时选「按题型」，这里会自动定位到薄弱题型。';
+  } else {
+    var ws = weakestSubject();
+    if (ws) {
+      title = '先把「' + esc(ws.name) + '」补上来';
+      desc = '最近成绩离目标还差 <b>' + ws.gap + ' 分</b>，是当前分差占比最大的科目。记录单科成绩时选「按题型」，下一步就能定位到具体题型。';
+    } else {
+      title = '再记录一次，就能看出变化';
+      desc = '目前没有低于目标的科目，也还没有题型明细。继续记录单科成绩（可选「按题型」），这里会自动指出薄弱项和进步 / 退步科目。';
+    }
+  }
+  h += '<div class="ana-focus"><div class="ana-kicker"><i></i>' + kicker + '</div>' +
+    '<div class="ana-focus-title">' + title + '</div><div class="ana-focus-desc">' + desc + '</div></div>';
+
+  /* 薄弱题型：按最近一次得分率从低到高，低于 85% 才列入 */
+  h += '<div class="ana-section"><div class="ana-label"><span>薄弱题型</span><em>' +
+    (all.length ? '按最近得分率 · 低于 85%' : '按题型记录后显示') + '</em></div>';
+  if (!all.length) {
+    h += '<div class="ana-hint">还没有题型明细。记录单科成绩时选「按题型」，就能定位到具体模块。</div>';
+  } else if (!weak.length) {
+    h += '<div class="ana-ok"><i></i><span>暂无明显薄弱题型' + (strong.length ? '，下面的相对优势可以继续保持。' : '。') + '</span></div>';
+  } else {
+    h += weak.slice(0, 3).map(function (w) {
+      return '<div class="ana-type">' +
+        '<div class="ana-type-top"><span class="ana-type-name">' + esc(w.subjectName) + ' · ' + esc(w.q.name) + '</span>' +
+        '<span class="ana-tier ' + w.tier.key + '">' + w.tier.label + '</span>' +
+        '<span class="ana-type-val num">' + w.last.value + '<small>%</small></span></div>' +
+        '<div class="ana-bar"><i style="width:' + clamp(w.last.value, 0, 100).toFixed(1) + '%;background:' + w.color + '"></i></div>' +
+        '<div class="ana-type-sub">最近 ' + w.last.got + '/' + w.max + ' · ' + fmtShort(w.last.date) +
+        (w.delta === null ? ' · 仅 1 次记录' : ' · 较上次 ' + (w.delta > 0 ? '+' : '') + w.delta + ' 个百分点') + '</div></div>';
+    }).join('');
+    if (weak.length > 3) h += '<div class="ana-hint" style="margin-top:8px">以上是最薄弱的 3 项，共 ' + weak.length + ' 项低于 85%。</div>';
+  }
+  if (strong.length) {
+    h += '<div class="ana-strength"><b>相对优势</b><span>' + strong.slice(0, 2).map(function (w) {
+      return esc(w.subjectName) + ' · ' + esc(w.q.name) + ' ' + w.last.value + '%';
+    }).join('　') + '</span></div>';
+  } else if (all.length) {
+    h += '<div class="ana-hint" style="margin-top:9px">暂无达到 85% 的优势题型，先把上面的薄弱项补起来。</div>';
+  }
+  h += '</div>';
+
+  /* 科目变化：各科最近两次成绩直接相减 */
+  h += '<div class="ana-section"><div class="ana-label"><span>进步 / 退步科目</span><em>最近两次成绩对比</em></div>';
+  if (!withDelta.length) {
+    h += '<div class="ana-hint">每科至少记录两次成绩后，才能比较进步或退步。</div>';
+  } else {
+    h += '<div class="ana-moves">' + withDelta.map(function (m) {
+      var dir = m.delta > 0 ? 'up' : (m.delta < 0 ? 'down' : 'flat');
+      var arrow = m.delta > 0 ? '↑' : (m.delta < 0 ? '↓' : '→');
+      return '<div class="ana-move"><div class="ana-move-top"><span class="ana-move-name"><i style="background:' + m.color + '"></i>' + m.name + '</span>' +
+        '<span class="ana-move-delta ' + dir + '">' + arrow + ' ' + (m.delta > 0 ? '+' : '') + m.delta + ' 分</span></div>' +
+        '<span class="ana-move-sub">' + m.prev.value + ' → ' + m.last.value + '</span></div>';
+    }).join('') + '</div>';
+    var bits = [];
+    if (ana.improved) bits.push('<span class="up">进步最大：' + ana.improved.name + ' +' + ana.improved.delta + ' 分</span>');
+    if (ana.declined) bits.push('<span class="down">需要留意：' + ana.declined.name + ' ' + ana.declined.delta + ' 分</span>');
+    if (!ana.improved && !ana.declined) bits.push('<b>各科与上次相比持平</b>');
+    else if (!ana.declined) bits.push('<b>暂无明显退步科目</b>');
+    else if (!ana.improved) bits.push('<b>暂无明显进步科目</b>');
+    h += '<div class="ana-move-sum">' + bits.join('；') + '。</div>';
+    if (withDelta.length < SUBJECTS.length) {
+      h += '<div class="ana-hint">其余 ' + (SUBJECTS.length - withDelta.length) + ' 科记录不足 2 次，暂不比较。</div>';
+    }
+  }
+  h += '</div>';
+  if (all.length || withDelta.length) {
+    h += '<div class="ana-foot">按各科最近两次成绩与各题型最近得分率自动分析；记录较少时仅供参考。</div>';
+  }
+  h += '</div>';
+  box.innerHTML = h;
+}
+
 function renderRecordList() {
   var list = sortedRecords().slice().reverse();
   document.getElementById('recordCount').textContent = list.length ? '共 ' + list.length + ' 条' : '';
@@ -1580,6 +1843,7 @@ function renderScores() {
   var subEl = document.getElementById('scoresSub');
   if (subEl) subEl.textContent = scoreSummaryText();
   renderGoalGrid();
+  renderAnalysis();
   renderTrend();
   renderTypeTrend();
   renderRecordList();
@@ -1668,6 +1932,7 @@ function renderDayDetail() {
 var SET_ICO = {
   school: '<path d="M3 9.2 12 4.5l9 4.7-9 4.7-9-4.7Z"/><path d="M6.2 11.4v4.4c0 1.6 2.6 2.8 5.8 2.8s5.8-1.2 5.8-2.8v-4.4"/><path d="M21 9.2v5.2"/>',
   date: '<rect x="3.5" y="5.5" width="17" height="15" rx="4.2"/><path d="M3.5 10.5h17M8.5 3.5v4M15.5 3.5v4"/>',
+  schedule: '<path d="M6 21V4"/><path d="M6 5h11l-2.4 3.8L17 13H6"/>',
   export: '<path d="M12 4v10.5"/><path d="m8 7.5 4-3.5 4 3.5"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/>',
   import: '<path d="M12 15V4.5"/><path d="m8 11.5 4 3.5 4-3.5"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/>',
   local: '<rect x="3.5" y="4.5" width="17" height="5" rx="1.8"/><path d="M5 9.5v8.2A1.7 1.7 0 0 0 6.7 19.4h10.6a1.7 1.7 0 0 0 1.7-1.7V9.5"/><path d="M10 13.4h4"/>',
@@ -1686,6 +1951,7 @@ function renderSettings() {
   var s = state.settings;
   var r = examRangeOf(s);
   var snap = snapshotInfo();
+  var msNext = nextMilestone(), msCount = state.milestones.length;
   var exportTxt = state.lastExportAt ? '上次导出 ' + fmtDateTime(state.lastExportAt) : '尚未导出过';
   var h = '';
 
@@ -1697,6 +1963,11 @@ function renderSettings() {
        '<div class="set-lb">考试与查分日期<small>初试 ' + fmtDotRange(r.start, r.end) + ' · ' +
        (r.scoreDate ? '查分 ' + fmtDot(r.scoreDate) : '查分日期未设置') + '</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
+  h += '<div class="set-row" data-act="milestone-list">' + setIcon('schedule', '#FF9500') +
+       '<div class="set-lb">重要日程<small>' + (msNext
+         ? '下一个：' + esc(msNext.title) + ' · ' + (dayDiff(today(), msNext.date) === 0 ? '就是今天' : '还有 ' + dayDiff(today(), msNext.date) + ' 天')
+         : (msCount ? '共 ' + msCount + ' 个 · 暂无即将到来的节点' : '报名、确认、准考证、查分、复试…')) +
+       '</small></div><div class="set-field">' + (msCount ? '<span class="set-count">' + msCount + ' 个</span>' : '') + chevSVG() + '</div></div>';
   h += '</div></div>';
 
   h += '<div class="set-group"><h3>四科目标分数<span class="set-badge">已记录 ' + recordedCount() + '/' + SUBJECTS.length + ' 科</span></h3><div class="set-list">';
@@ -1721,7 +1992,7 @@ function renderSettings() {
        '<div class="set-lb">导入数据<small>先预览差异，再选择合并或覆盖</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
   h += '<div class="set-row">' + setIcon('local', '#8E8E93') +
-       '<div class="set-lb">本机数据<small>成绩 ' + state.records.length + ' 条 · 事项 ' + todoCount() +
+       '<div class="set-lb">本机数据<small>成绩 ' + state.records.length + ' 条 · 事项 ' + todoCount() + ' 个 · 日程 ' + msCount +
        ' 个 · 已记录科目 ' + recordedCount() + '/' + SUBJECTS.length + (state.demo ? ' · 当前是示例数据' : '') + '</small></div></div>';
   if (snap) {
     h += '<div class="set-row" data-act="snapshot-restore">' + setIcon('snapshot', '#5856D6') +
@@ -1734,7 +2005,7 @@ function renderSettings() {
   h += '<div class="set-row" data-act="seed">' + setIcon('seed', '#E07B00') +
        '<div class="set-lb">' + (state.demo ? '重新载入示例' : '载入示例数据') + '<small>用虚构示例替换本机（会先确认并快照）</small></div><div class="set-field">' + chevSVG() + '</div></div>';
   h += '<div class="set-row danger" data-act="wipe">' + setIcon('wipe', '#E5484D') +
-       '<div class="set-lb">清空全部数据<small>成绩 / 事项 / 设置全部删除（会先确认并快照）</small></div>' +
+       '<div class="set-lb">清空全部数据<small>成绩 / 事项 / 日程 / 设置全部删除（会先确认并快照）</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
   h += '</div></div>';
 
@@ -1792,12 +2063,13 @@ function distributeTotal(total) {
 
 /* ── 破坏性操作确认 ───────────────────────────────────── */
 function confirmSeed() {
-  var hasReal = !state.demo && (state.records.length > 0 || todoCount() > 0);
+  var hasReal = !state.demo && (state.records.length > 0 || todoCount() > 0 || state.milestones.length > 0);
   var h = '<div class="sheet-title">' + (state.demo ? '重新载入示例' : '载入示例数据') + '</div>' +
-    '<div class="sheet-sub">示例只用于演示界面，包含虚构的 11 条成绩和几条示例待办，不是真实档案。</div>' +
+    '<div class="sheet-sub">示例只用于演示界面，包含虚构的 11 条成绩、几条示例待办和 3 个示例日程，不是真实档案。</div>' +
     (hasReal
-      ? '<div class="imp-warn">本机当前有 ' + state.records.length + ' 条成绩、' + todoCount() + ' 个待办。继续会用示例替换它们（设置也会回到默认），示例与真实档案不会混合存放。</div>'
-      : '<div class="imp-warn">当前本机没有真实成绩和待办；示例会被明确标记为「示例数据」。</div>') +
+      ? '<div class="imp-warn">本机当前有 ' + state.records.length + ' 条成绩、' + todoCount() + ' 个待办、' + state.milestones.length +
+        ' 个日程。继续会用示例替换它们（设置也会回到默认），示例与真实档案不会混合存放。</div>'
+      : '<div class="imp-warn">当前本机没有真实成绩、待办和日程；示例会被明确标记为「示例数据」。</div>') +
     '<div class="imp-note">继续前会自动给当前本机状态留一份快照，可在设置页「撤销上次操作」恢复一次。</div>' +
     '<button class="btn-primary danger-btn" id="sdOk">确认载入示例（替换本机）</button>' +
     '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="sdCancel">取消</button></div>' + sheetFoot();
@@ -1820,6 +2092,7 @@ function confirmRestoreSnapshot() {
     '<div class="backup-preview">' +
     bpRow('快照里的成绩', ss.records.length + ' 条') +
     bpRow('快照里的待办', todoTotalOf(ss.todos) + ' 个') +
+    bpRow('快照里的日程', (ss.milestones || []).length + ' 个') +
     bpRow('快照类型', ss.demo ? '示例数据' : '真实档案（本机）') +
     bpRow('当前状态', state.demo ? '示例数据' : '真实档案', 'warn') +
     '</div>' +
@@ -1934,13 +2207,14 @@ function normalizeImportedState(raw) {
   if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
   var hasKnown = Array.isArray(d.records) ||
     (d.settings && typeof d.settings === 'object') ||
-    (d.todos && typeof d.todos === 'object');
+    (d.todos && typeof d.todos === 'object') ||
+    Array.isArray(d.milestones);
   if (!hasKnown) return null;
 
   var src = (d.settings && typeof d.settings === 'object') ? d.settings : {};
   var impStart = validDateKey(src.examStart) ? src.examStart
     : (validDateKey(src.examDate) ? src.examDate : DEFAULT_SETTINGS.examStart);
-  var impEnd = validDateKey(src.examEnd) && src.examEnd >= impStart ? src.examEnd : addDays(impStart, 1);
+  var impEnd = validDateKey(src.examEnd) && src.examEnd >= impStart ? src.examEnd : keyOf(addDays(parseKey(impStart), 1));
   var settings = {
     school: (typeof src.school === 'string' && src.school.trim()) ? src.school.trim().slice(0, 24) : DEFAULT_SETTINGS.school,
     major: (typeof src.major === 'string' && src.major.trim()) ? src.major.trim().slice(0, 24) : DEFAULT_SETTINGS.major,
@@ -1961,9 +2235,11 @@ function normalizeImportedState(raw) {
   var study = (d.study && typeof d.study === 'object' && !Array.isArray(d.study)) ? JSON.parse(JSON.stringify(d.study)) : {};
   var prepChecks = normPrepChecks(d.prepChecks);
   var finalResult = normFinalResult(d.finalResult);
+  var milestones = normMilestones(d.milestones);
   var out = {
     v: STATE_VERSION, demo: false, settings: settings, records: rec.records, study: study,
     checks: checks, prepChecks: prepChecks, finalResult: finalResult, todos: todos,
+    milestones: milestones,
     lastExportAt: (raw.exportedAt && !isNaN(new Date(raw.exportedAt).getTime())) ? String(raw.exportedAt) : null
   };
 
@@ -1985,6 +2261,7 @@ function normalizeImportedState(raw) {
       checkDays: Object.keys(checks).length,
       prepChecks: Object.keys(prepChecks).filter(function (k) { return prepChecks[k]; }).length,
       finalResult: finalResult,
+      milestones: milestones.length,
       demo: d.demo === true,
       recorded: recordedCountOf(out.records),
       targetSum: Math.round(targetSum * 10) / 10
@@ -2031,6 +2308,21 @@ function mergeImportedState(cur, imp) {
   Object.keys(imp.study || {}).forEach(function (k) {
     if (!(k in out.study)) out.study[k] = imp.study[k];
   });
+  /* 重要日程：同一 id 不重复，同名同日也跳过，避免合并同一节点时出现两份 */
+  out.milestones = Array.isArray(out.milestones) ? out.milestones : [];
+  var msIds = {}, msKeys = {};
+  out.milestones.forEach(function (m) {
+    msIds[m.id] = true;
+    msKeys[m.title.toLowerCase() + '\u0000' + m.date] = true;
+  });
+  (imp.milestones || []).forEach(function (m) {
+    var key = m.title.toLowerCase() + '\u0000' + m.date;
+    if (msIds[m.id] || msKeys[key] || out.milestones.length >= MAX_MILESTONES) return;
+    msIds[m.id] = true;
+    msKeys[key] = true;
+    out.milestones.push(JSON.parse(JSON.stringify(m)));
+  });
+  out.milestones = normMilestones(out.milestones);
   return out;
 }
 function applyBackup(backup, mode) {
@@ -2068,6 +2360,7 @@ function importSheet(backup) {
   var mergePreview = mergeImportedState(cur, backup.state);
   var mergeAddRecords = mergePreview.records.length - cur.records.length;
   var mergeAddTodos = todoTotalOf(mergePreview) - curTodos;
+  var mergeAddMilestones = mergePreview.milestones.length - cur.milestones.length;
   var h = '<div class="sheet-title">导入数据</div>' +
     '<div class="sheet-sub">' + (meta.exportedAt ? '备份时间 ' + esc(fmtDateTime(meta.exportedAt)) + ' · ' : '') +
     '请先核对下面「本机 → 备份」的差异，再选择方式</div>';
@@ -2080,6 +2373,7 @@ function importSheet(backup) {
     '<div class="imp-cmp-row"><span>成绩记录</span><b>' + curRec + '</b><b>' + st.records + '</b>' + signedDelta(st.records - curRec) + '</div>' +
     '<div class="imp-cmp-row"><span>完整测试</span><b>' + curFulls + '</b><b>' + st.fulls + '</b>' + signedDelta(st.fulls - curFulls) + '</div>' +
     '<div class="imp-cmp-row"><span>待办事项</span><b>' + curTodos + '</b><b>' + impTodos + '</b>' + signedDelta(impTodos - curTodos) + '</div>' +
+    '<div class="imp-cmp-row"><span>重要日程</span><b>' + cur.milestones.length + '</b><b>' + st.milestones + '</b>' + signedDelta(st.milestones - cur.milestones.length) + '</div>' +
     '<div class="imp-cmp-row"><span>已记录科目</span><b>' + recordedCount() + ' / 4</b><b>' + st.recorded + ' / 4</b>' + signedDelta(st.recorded - recordedCount()) + '</div>' +
     '<div class="imp-cmp-row"><span>目标总分</span><b>' + (curTarget > 0 ? curTarget : '未设置') + '</b><b>' + (st.targetSum > 0 ? st.targetSum : '未设置') + '</b>' + signedDelta(st.targetSum - curTarget) + '</div>' +
     '</div>';
@@ -2087,6 +2381,7 @@ function importSheet(backup) {
   h += bpRow('备份里的目标', esc(target.school) + ' · ' + esc(target.major) + ' · 目标总分 ' + (st.targetSum > 0 ? st.targetSum : '未设置'));
   h += bpRow('备份里的日期', '初试 ' + fmtDotRange(impRange.start, impRange.end) + ' · ' +
     (impRange.scoreDate ? '查分 ' + fmtDot(impRange.scoreDate) : '查分未设置'));
+  h += bpRow('备份里的日程', st.milestones ? '共 ' + st.milestones + ' 个重要节点' : '无重要日程');
   backup.warnings.forEach(function (w) { h += bpRow('提示', esc(w), 'warn'); });
   h += '</div>';
   h += '<div class="field"><label>导入方式</label><div class="seg-btn" id="impMode">' +
@@ -2098,9 +2393,9 @@ function importSheet(backup) {
     var noteEl = root.querySelector('#impNote');
     var okEl = root.querySelector('#impOk');
     var notes = {
-      replace: '覆盖：用备份的 ' + st.records + ' 条成绩替换本机现有 ' + curRec + ' 条，同时替换待办、设置与日期。本机会先自动保存一份可撤销快照（仅保留最近一次）。',
+      replace: '覆盖：用备份的 ' + st.records + ' 条成绩替换本机现有 ' + curRec + ' 条，同时替换待办、日程、设置与日期。本机会先自动保存一份可撤销快照（仅保留最近一次）。',
       merge: '合并：保留本机 ' + curRec + ' 条成绩和现有设置，将补充 ' + mergeAddRecords + ' 条成绩、' +
-        Math.max(0, mergeAddTodos) + ' 个待办，并保留备份里多出的打勾记录；同一 id 不重复。'
+        Math.max(0, mergeAddTodos) + ' 个待办、' + Math.max(0, mergeAddMilestones) + ' 个日程，并保留备份里多出的打勾记录；同一 id 不重复。'
     };
     var labels = { replace: st.demo ? '确认导入示例（覆盖本机）' : '确认覆盖本机数据', merge: '确认合并导入' };
     function syncMode() {
@@ -2241,6 +2536,92 @@ function todoSheet(dk, id) {
       setTodos(dk, todosOf(dk).filter(function (x) { return x.id !== item.id; }));
       save(); closeSheet(); renderTodoViews(dk); toast('已删除');
     };
+  });
+}
+
+/* 重要日程：列表管理弹层 */
+function milestoneListSheet() {
+  var all = sortedMilestones();
+  var t = today();
+  var up = all.filter(function (m) { return m.date >= t; });
+  var list = up.concat(all.filter(function (m) { return m.date < t; }).reverse());
+  var h = '<div class="sheet-title">重要日程</div>' +
+    '<div class="sheet-sub">已记录 ' + all.length + ' 个节点 · 即将到来 ' + up.length + ' 个。首页会显示最近的一个和剩余天数。</div>';
+  if (!list.length) {
+    h += '<div class="empty-box ms-empty">还没有日程<br>把报名、确认、准考证、查分、复试等节点记在这里，首页就不会错过。</div>';
+  } else {
+    h += '<div class="ms-manage-list">' + list.map(milestoneRowHTML).join('') + '</div>';
+  }
+  h += '<button class="btn-primary" data-act="milestone-new" style="margin-top:14px">＋ 添加日程</button>' +
+    '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="msDone">完成</button></div>' + sheetFoot();
+  openSheet(h, function (root) {
+    root.querySelector('#msDone').onclick = closeSheet;
+  });
+}
+
+/* 添加 / 编辑 / 删除重要日程 */
+function milestoneSheet(id) {
+  var item = id ? (state.milestones.filter(function (x) { return x.id === id; })[0] || null) : null;
+  /* 从示例数据进入时，清空示例后原来的日程已不存在：直接打开添加表单，不把用户挡在门外 */
+  if (id && !item) { toast('示例日程已清空，记下你自己的日程吧'); id = null; }
+  var h = '<div class="sheet-title">' + (item ? '编辑日程' : '添加重要日程') + '</div>' +
+    '<div class="sheet-sub">记下报名、确认、准考证、查分、复试等节点，首页帮你倒计时。</div>';
+  if (!item) {
+    h += '<div class="field"><label>常用节点<span class="lab-opt">点一下填入名称，日期按官方通知填</span></label><div class="ms-tpl" id="msTpl">' +
+      MILESTONE_TPL.map(function (t) { return '<button type="button" data-t="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') +
+      '</div></div>';
+  }
+  h += '<div class="field"><label for="msTitle">日程名称</label>' +
+    '<input type="text" id="msTitle" maxlength="' + MAX_MILESTONE_TITLE + '" autocomplete="off" placeholder="例如：网上确认" value="' + esc(item ? item.title : '') + '"></div>' +
+    '<div class="field"><label for="msDate">日期</label>' +
+    '<input type="date" id="msDate" value="' + esc(item ? item.date : '') + '"></div>' +
+    '<div class="field"><label for="msNote">备注<span class="lab-opt">选填</span></label>' +
+    '<input type="text" id="msNote" maxlength="' + MAX_MILESTONE_NOTE + '" autocomplete="off" placeholder="例如：报考点网上确认，上传材料" value="' + esc(item ? item.note : '') + '"></div>' +
+    '<button class="btn-primary" id="msSave">' + (item ? '保存修改' : '保存日程') + '</button>';
+  if (item) {
+    h += '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost danger" id="msDel">删除日程</button></div>';
+  }
+  h += sheetFoot();
+  openSheet(h, function (root) {
+    var titleEl = root.querySelector('#msTitle'), dateEl = root.querySelector('#msDate'), noteEl = root.querySelector('#msNote');
+    var tpl = root.querySelector('#msTpl');
+    if (tpl) {
+      tpl.onclick = function (e) {
+        var b = e.target.closest && e.target.closest('button[data-t]');
+        if (!b) return;
+        titleEl.value = b.getAttribute('data-t');
+        titleEl.focus();
+      };
+    }
+    root.querySelector('#msSave').onclick = function () {
+      var title = titleEl.value.trim().replace(/\s+/g, ' ').slice(0, MAX_MILESTONE_TITLE);
+      var date = dateEl.value, note = noteEl.value.trim().slice(0, MAX_MILESTONE_NOTE);
+      if (!title) { toast('请填写日程名称'); titleEl.focus(); return; }
+      if (!validDateKey(date)) { toast('请选择日程日期'); dateEl.focus(); return; }
+      if (milestoneDuplicate(title, date, item ? item.id : null)) { toast('已有同名同日的日程'); return; }
+      if (item) {
+        item.title = title; item.date = date; item.note = note;
+      } else {
+        if (state.milestones.length >= MAX_MILESTONES) { toast('最多记录 ' + MAX_MILESTONES + ' 个日程'); return; }
+        state.milestones.push({ id: uid(), title: title, date: date, note: note });
+      }
+      state.milestones = normMilestones(state.milestones);
+      if (!save()) return;
+      closeSheet();
+      refresh();
+      var diff = dayDiff(today(), date);
+      toast(item ? '已保存日程' : (diff > 0 ? '已添加日程 · ' + diff + ' 天后' : (diff === 0 ? '已添加日程 · 就是今天' : '已添加日程')));
+    };
+    var del = root.querySelector('#msDel');
+    if (del) {
+      del.onclick = function () {
+        state.milestones = state.milestones.filter(function (x) { return x.id !== item.id; });
+        if (!save()) return;
+        closeSheet();
+        refresh();
+        toast('已删除日程');
+      };
+    }
   });
 }
 
@@ -2670,8 +3051,8 @@ function finalSheet() {
 function withRealArchive(after) {
   if (!state.demo) { if (after) after(); return; }
   openSheet('<div class="sheet-title">先开始你自己的档案</div>' +
-    '<div class="sheet-sub">当前是示例数据（成绩和待办都是虚构的），不能直接用来记你的成绩或待办。</div>' +
-    '<div class="imp-warn">继续会先保存一份示例快照，然后清空示例成绩、待办和打卡，换成空白档案；目标分、院校和考试日期恢复为默认值，可在设置里改。示例快照可在「设置 → 撤销上次操作」找回。</div>' +
+    '<div class="sheet-sub">当前是示例数据（成绩、待办和日程都是虚构的），不能直接用来记你的成绩或待办。</div>' +
+    '<div class="imp-warn">继续会先保存一份示例快照，然后清空示例成绩、待办、日程和打卡，换成空白档案；目标分、院校和考试日期恢复为默认值，可在设置里改。示例快照可在「设置 → 撤销上次操作」找回。</div>' +
     '<button class="btn-primary" id="srGo">清空示例，开始记录我的数据</button>' +
     '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="srCancel">再看看示例</button></div>' + sheetFoot(),
     function (root) {
@@ -2775,6 +3156,17 @@ function bind() {
     var dk = el.getAttribute('data-d') || today();
 
     switch (act) {
+      case 'milestone-list':
+        withRealArchive(milestoneListSheet);
+        break;
+      case 'milestone-new':
+        withRealArchive(function () { milestoneSheet(null); });
+        break;
+      case 'milestone-edit': {
+        var mid = el.getAttribute('data-id');
+        withRealArchive(function () { milestoneSheet(mid); });
+        break;
+      }
       case 'todo-toggle': {
         var tid = el.getAttribute('data-id');
         withRealArchive(function () { toggleTodo(dk, tid); });
@@ -2854,7 +3246,7 @@ function bind() {
       case 'snapshot-restore': confirmRestoreSnapshot(); break;
       case 'wipe':
         openSheet('<div class="sheet-title">清空全部数据</div>' +
-          '<div class="sheet-sub">成绩 ' + state.records.length + ' 条、待办 ' + todoCount() + ' 个和设置都会被删除。' +
+          '<div class="sheet-sub">成绩 ' + state.records.length + ' 条、待办 ' + todoCount() + ' 个、日程 ' + state.milestones.length + ' 个和设置都会被删除。' +
           '删除前会自动保存一份当前档案快照，可在设置里撤销一次；建议先「导出数据」。</div>' +
           '<button class="btn-primary" id="wpOk" style="background:linear-gradient(150deg,rgba(255,69,58,.95),rgba(255,120,110,.9));box-shadow:0 8px 22px rgba(255,69,58,.3)">确认清空</button>' +
           '<div class="btn-row" style="margin-top:9px"><button class="btn-ghost" id="wpCancel">取消</button></div>', function (root) {
@@ -3097,7 +3489,11 @@ window.KY = {
   mergeImportedState: mergeImportedState,
   SUBJECTS: SUBJECTS, SUBJECT_MAP: SUBJECT_MAP, QUESTION_TYPES: QUESTION_TYPES,
   questionTypes: questionTypes, readParts: readParts, partsStat: partsStat, partsMax: partsMax,
-  yearBestPoints: yearBestPoints, typeTrendData: typeTrendData, renderTypeTrend: renderTypeTrend
+  yearBestPoints: yearBestPoints, typeTrendData: typeTrendData, renderTypeTrend: renderTypeTrend,
+  sortedMilestones: sortedMilestones, upcomingMilestones: upcomingMilestones, nextMilestone: nextMilestone,
+  normMilestones: normMilestones, milestoneSheet: milestoneSheet, milestoneListSheet: milestoneListSheet,
+  renderMilestones: renderMilestones, renderAnalysis: renderAnalysis, analysisData: analysisData,
+  rateTier: rateTier, subjectMomentumData: subjectMomentumData
 };
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

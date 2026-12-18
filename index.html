@@ -13,11 +13,11 @@
 <meta name="theme-color" content="#F5F5F7">
 <meta name="application-name" content="考研工作台">
 <meta name="description" content="考研备考记录：成绩、目标差距与日程。数据只保存在本机浏览器。">
-<link rel="icon" type="image/png" sizes="192x192" href="favicon.png?v=20261218d">
-<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=20261218d">
-<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=20261218d">
-<link rel="manifest" href="manifest.webmanifest?v=20261218d">
-<link rel="stylesheet" href="style.css?v=20261218d">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon.png?v=20261218e">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=20261218e">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=20261218e">
+<link rel="manifest" href="manifest.webmanifest?v=20261218e">
+<link rel="stylesheet" href="style.css?v=20261218e">
 </head>
 <body>
 <div class="ambient" aria-hidden="true">
@@ -40,7 +40,7 @@
         </div>
       </div>
       <div class="topbar-actions">
-<span class="version-badge" id="versionBadge" data-app-version aria-label="当前版本 v0.5">v0.5</span>
+<span class="version-badge" id="versionBadge" data-app-version aria-label="当前版本 v0.6">v0.6</span>
         <button class="icon-btn" id="quickAdd" aria-label="快速记录">
           <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
         </button>
@@ -58,6 +58,7 @@
     <!-- ─────────── 今日 ─────────── -->
     <section class="page active" id="page-today">
       <div id="countdownCard"></div>
+      <div id="milestonesCard"></div>
       <div id="planCard"></div>
       <div id="gapCard"></div>
       <div id="recentCard"></div>
@@ -68,6 +69,7 @@
       <h1 class="page-title">成绩</h1>
       <p class="page-sub" id="scoresSub"></p>
       <div id="goalGrid"></div>
+      <div class="card" id="analysisCard"></div>
       <div class="card" id="trendCard">
         <div class="card-head">
           <h2 class="card-title">成绩趋势</h2>
@@ -124,7 +126,7 @@
       <h1 class="page-title">设置</h1>
       <p class="page-sub">目标与偏好会即时保存到本机</p>
       <div id="settingsGroups"></div>
-<p class="foot-note">考研工作台 <span data-app-version>v0.5</span> · 数据只保存在本机浏览器（LocalStorage），不会上传服务器<br>清除站点数据、换浏览器或无痕模式都会丢，建议每周在「数据」中导出 JSON 备份</p>
+<p class="foot-note">考研工作台 <span data-app-version>v0.6</span> · 数据只保存在本机浏览器（LocalStorage），不会上传服务器<br>清除站点数据、换浏览器或无痕模式都会丢，建议每周在「数据」中导出 JSON 备份</p>
     </section>
 
   </main>
@@ -165,6 +167,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261218d"></script>
+<script src="app.js?v=20261218e"></script>
 </body>
 </html>
