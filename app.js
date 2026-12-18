@@ -115,7 +115,7 @@ var DEFAULT_SETTINGS = {
   // examDate 保留给旧版本备份做兼容，始终与 examStart 同步
   examDate: '2027-12-18',
   examStart: '2027-12-18',
-  examEnd: '2027-12-19',
+  examEnd: '2027-12-18',
   scoreDate: '',
   targets: { politics: 65, english: 65, math: 120, cs408: 105 }
 };
@@ -259,9 +259,9 @@ function normTodos(t) {
 
 /* ── 持久化 ───────────────────────────────────────────── */
 var state = null;
-var STATE_VERSION = 4;
+var STATE_VERSION = 5;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '0.4';
+var APP_VERSION = '0.5';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
@@ -346,6 +346,16 @@ function migrate(d) {
     // 「目标年薪」功能已移除
     delete s4.salaryGoal;
     d.v = 4;
+  }
+  if (v < 5) {
+    var s5 = d.settings || (d.settings = {});
+    // v0.4 曾把默认初试设为 12.18–12.19；v0.5 起默认只有 2027.12.18 一天
+    if (s5.examStart === '2027-12-18' && s5.examEnd === '2027-12-19') {
+      s5.examEnd = '2027-12-18';
+      s5.examDate = s5.examStart;
+      if (!validDateKey(s5.scoreDate) || s5.scoreDate < s5.examEnd) s5.scoreDate = '';
+    }
+    d.v = 5;
   }
   return d;
 }
