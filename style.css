@@ -78,9 +78,6 @@ h1,h2,h3,p{margin:0;}
 ::selection{background:rgba(10,132,255,.22);}
 .num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1;}
 
-/* AI 生成标识：位于文档流顶部、环境光层之上，保持可见 */
-body > p[data-aigc-mark]{position:relative;z-index:2;padding:4px 12px 0;letter-spacing:.04em;}
-
 /* ── 环境光：暖纸底 + 柔光斑 + 细颗粒 ───────────────────── */
 .ambient{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;contain:strict;
   background:

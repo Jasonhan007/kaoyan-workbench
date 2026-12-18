@@ -262,7 +262,7 @@ function normTodos(t) {
 var state = null;
 var STATE_VERSION = 3;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '0.1';
+var APP_VERSION = '0.2';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
