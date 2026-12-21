@@ -315,7 +315,7 @@ function fmtMilestoneDate(dk) {
 var state = null;
 var STATE_VERSION = 6;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '0.6';
+var APP_VERSION = '0.7';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
@@ -2626,13 +2626,14 @@ function milestoneSheet(id) {
 }
 
 /* 记录成绩 */
-/* 真题年份选择：最近 6 年快选 + 手动输入 */
+/* 真题年份选择：今年、明年及前 5 年快选 + 手动输入 */
 function yearField(r) {
   var cur = new Date().getFullYear();
+  var latest = cur + 1;
   var y = num(r.year);
   var h = '<div class="field"><label>真题年份<span class="lab-opt">选填 · 做真题时填</span></label><div class="year-row">';
-  for (var i = 0; i < 6; i++) {
-    var yy = cur - i;
+  for (var i = 0; i < 7; i++) {
+    var yy = latest - i;
     h += '<button class="year-chip' + (y === yy ? ' on' : '') + '" data-y="' + yy + '">' + yy + '</button>';
   }
   h += '<input type="number" inputmode="numeric" id="rcYear" placeholder="其他年份" maxlength="4" value="' + (y === null ? '' : y) + '">';
