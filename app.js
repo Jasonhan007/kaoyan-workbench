@@ -315,7 +315,7 @@ function fmtMilestoneDate(dk) {
 var state = null;
 var STATE_VERSION = 7;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '0.8';
+var APP_VERSION = '0.9';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
@@ -1179,18 +1179,6 @@ function renderResultDay(ph) {
   document.getElementById('recentCard').innerHTML = '';
 }
 
-/* 四科记录进度：科目胶囊，已记录的点亮，点击可跳到该科曲线 */
-function subjectProgressHTML() {
-  var h = '<div class="subj-progress">';
-  SUBJECTS.forEach(function (sj) {
-    var st = subjectStat(sj.key);
-    h += '<span class="sp-chip' + (st.has ? ' on' : '') + '" data-act="pick-subject" data-key="' + sj.key + '">' +
-         '<i style="border-color:' + sj.color + ';background:' + (st.has ? sj.color : 'transparent') + '"></i>' +
-         '<span>' + sj.name + '</span></span>';
-  });
-  h += '</div>';
-  return h;
-}
 /* 单科差距徽标：还差 / 已超出 / 已达成 / 未设目标 */
 function gapBadgeHTML(st) {
   var cls = '', k = '目标', v = '<b>未设置</b>';
@@ -1225,12 +1213,10 @@ function estimateNoteHTML() {
   if (!le) return '';
   var lt = latestTotal();
   if (lt && le.date === lt.date && Math.abs(le.value - lt.value) < 0.05) return '';
-  var parts = le.parts.map(function (p) {
-    return p.date ? fmtShort(p.date) + ' ' + SUBJECT_MAP[p.key].name + ' ' + p.value : SUBJECT_MAP[p.key].name + ' 未记录';
-  }).join(' · ');
+  /* 首页只保留结论，四科各自的最新分已在下方的科目网格里 */
   return '<div class="est-box" data-act="go-scores" role="button" tabindex="0">' +
     '<div class="est-main"><span class="est-k">单科最近分合计</span><span class="est-v num">' + le.value + '</span><span class="est-tag">估算 · 仅供参考</span></div>' +
-    '<div class="est-sub">四科各自最近一次成绩拼成（' + esc(parts) + '）。不是一次完整考试，不计入总分曲线，也不作为「最近完整测试」。</div></div>';
+    '<div class="est-sub">四科各自最近一次拼成，不是一次完整考试，不计入总分曲线。</div></div>';
 }
 
 function renderGap() {
@@ -1242,8 +1228,8 @@ function renderGap() {
        '<span class="card-hint">已记录科目 ' + n + '/' + SUBJECTS.length + '</span></div>';
 
   if (!n) {
-    h += '<div class="empty-box">还没有成绩记录<br>先记录一科，看看离该科目标还差多少</div>' +
-         '<div class="btn-row"><button class="btn-ghost" data-act="go-scores">去记录成绩</button></div></div>';
+    h += '<div class="gap-empty"><span class="ge-txt">还没有成绩记录<br><small>记录一科，看看离目标还差多少</small></span>' +
+         '<button class="btn-ghost sm" data-act="go-scores">去记录</button></div></div>';
     document.getElementById('gapCard').innerHTML = h;
     return;
   }
@@ -1285,7 +1271,6 @@ function renderGap() {
       : '四科都有成绩才显示单科合计估算；完整测试才计入总分曲线') + '</div>';
   }
 
-  h += subjectProgressHTML();
   h += '<div class="gap-grid">' + subjectGridHTML() + '</div>';
   var w = weakestSubject();
   if (w && (lt || n > 1)) {
@@ -1361,16 +1346,14 @@ function renderPlan() {
 
 function renderRecent() {
   var list = sortedRecords().slice(-3).reverse();
+  var box = document.getElementById('recentCard');
+  if (!list.length) { box.innerHTML = ''; return; }
   var h = '<div class="card">';
   h += '<div class="card-head"><h2 class="card-title">最近成绩</h2>' +
        '<button class="btn-ghost sm" data-act="go-scores">全部记录</button></div>';
-  if (!list.length) {
-    h += '<div class="empty-box">还没有成绩记录</div>';
-  } else {
-    h += '<div style="margin-top:-2px">' + list.map(recordRowHTML).join('') + '</div>';
-  }
+  h += '<div style="margin-top:-2px">' + list.map(recordRowHTML).join('') + '</div>';
   h += '</div>';
-  document.getElementById('recentCard').innerHTML = h;
+  box.innerHTML = h;
 }
 
 function recordRowHTML(r) {
@@ -1399,7 +1382,7 @@ function recordRowHTML(r) {
     '<div class="rec-main"><div class="rec-t">' + title +
     (isFull ? '<span class="tag full">总分</span>' : (isParts ? '<span class="tag">题型</span>' : '<span class="tag">单科</span>')) +
     (r.year ? '<span class="tag year">' + r.year + ' 真题</span>' : '') + '</div>' +
-    '<div class="rec-s">' + fmtMDW(r.date).replace(/\s.*/, '') + ' · ' + sub + '</div>' +
+    '<div class="rec-s">' + sub + '</div>' +
     (r.note ? '<div class="rec-note">' + esc(r.note) + '</div>' : '') + '</div>' +
     '<div class="rec-score"><div class="v num">' + score + (isFull ? '<small>/500</small>' : (isParts ? '<small>/' + SUBJECT_MAP[r.subject].max + '</small>' : '')) + '</div>' +
     '<div class="d">' + fmtShort(r.date) + '</div></div></div>';
@@ -1423,14 +1406,16 @@ function renderMilestones() {
   var upcoming = upcomingMilestones();
   /* 考后阶段没有自定义节点时保持页面清淡；只要还有即将到来的节点就继续显示 */
   if (!upcoming.length && ph.key !== 'study' && ph.key !== 'sprint') { box.innerHTML = ''; return; }
+  /* 有日程时头部用来「管理」，没有日程时直接把「添加」放在头部，空状态只留一行说明 */
+  var headBtn = all.length
+    ? '<button class="btn-ghost sm" data-act="milestone-list">管理 ' + all.length + '</button>'
+    : '<button class="btn-ghost sm accent" data-act="milestone-new">＋ 添加日程</button>';
   var h = '<div class="card ms-card">' +
-    '<div class="card-head"><h2 class="card-title">重要日程</h2>' +
-    '<button class="btn-ghost sm" data-act="milestone-list">管理' + (all.length ? ' ' + all.length : '') + '</button></div>';
+    '<div class="card-head"><h2 class="card-title">重要日程</h2>' + headBtn + '</div>';
   if (!upcoming.length) {
-    h += '<div class="empty-box ms-empty">' + (all.length
-      ? '暂无即将到来的日程<br>已过去的节点可在「管理」里回看或修改'
-      : '还没有自定义日程<br>报名、确认、准考证、查分、复试都能记在这里') + '</div>' +
-      '<div class="btn-row"><button class="btn-ghost" data-act="milestone-new">＋ 添加日程</button></div>';
+    h += '<div class="ms-idle">' + (all.length
+      ? '暂无即将到来的日程，已过去的节点可在「管理」里回看或修改'
+      : '报名、确认、准考证、查分、复试……把重要节点记在这里，倒计时和日历都会同步提醒') + '</div>';
   } else {
     var next = upcoming[0], days = dayDiff(today(), next.date);
     h += '<button class="ms-next' + (days === 0 ? ' is-today' : '') + (days > 0 && days <= 7 ? ' is-soon' : '') +
@@ -1479,6 +1464,7 @@ var typeSel = null;       /* 题型趋势当前科目 */
 var typeSelManual = false; /* 用户手动切换过后不再自动改选 */
 var justAddedId = null;   /* 新增记录的视觉强调 */
 var freshTimer = null;
+var recordExpanded = false; /* 全部记录默认只展开最近 5 条，按需展开 */
 function markFresh(id) {
   justAddedId = id;
   clearTimeout(freshTimer);
@@ -1653,15 +1639,18 @@ function renderTypeTrend() {
     segHtml += '<button class="' + (s.key === typeSel ? 'on' : '') + '" data-act="type-subject" data-key="' +
       s.key + '">' + s.name + '</button>';
   });
-  seg.innerHTML = segHtml;
 
   var rows = typeTrendData(typeSel);
   var any = rows.some(function (r) { return r.pts.length > 0; });
   document.getElementById('typeTrendHint').textContent = typeTrendHintText(rows);
   if (!any) {
-    box.innerHTML = '<div class="empty-box">还没有题型数据<br>记录单科成绩时选「按题型」即可</div>';
+    /* 还没有任何题型数据时不需要科目切换，收成一行说明，避免整块虚线空盒 */
+    seg.hidden = true;
+    box.innerHTML = '<div class="inline-empty">还没有题型数据。记录单科成绩时选「按题型」，这里会按科目显示各题型得分率的变化。</div>';
     return;
   }
+  seg.hidden = false;
+  seg.innerHTML = segHtml;
   var h = '<div class="qt-rt-list">' + rows.map(function (r) {
     return typeTrendRowHTML(SUBJECT_MAP[typeSel], r);
   }).join('') + '</div>';
@@ -1841,20 +1830,31 @@ function renderRecordList() {
   document.getElementById('recordCount').textContent = list.length ? '共 ' + list.length + ' 条' : '';
   var box = document.getElementById('recordList');
   if (!list.length) {
-    box.innerHTML = '<div class="empty-box">还没有记录<br>点下方按钮添加单科成绩或完整测试</div>';
+    box.innerHTML = '';
     return;
   }
-  box.innerHTML = list.map(recordRowHTML).join('');
+  var shown = recordExpanded ? list : list.slice(0, 5);
+  box.innerHTML = shown.map(recordRowHTML).join('') +
+    (shown.length < list.length
+      ? '<button class="btn-ghost records-more" data-act="records-more">展开全部 ' + list.length + ' 条记录</button>'
+      : '');
 }
 
 function renderScores() {
-  var subEl = document.getElementById('scoresSub');
-  if (subEl) subEl.textContent = scoreSummaryText();
+  var hasRecords = recordedCount() > 0;
+  /* 还没有成绩时只留「入门引导 + 四科目标」，不显示整屏的空图表与空分析 */
+  document.getElementById('scoresOnboard').hidden = hasRecords;
+  ['analysisCard', 'trendCard', 'typeTrendCard', 'recordsTitle', 'recordList'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.hidden = !hasRecords;
+  });
   renderGoalGrid();
-  renderAnalysis();
-  renderTrend();
-  renderTypeTrend();
-  renderRecordList();
+  if (hasRecords) {
+    renderAnalysis();
+    renderTrend();
+    renderTypeTrend();
+    renderRecordList();
+  }
 }
 
 /* ── 日历页 ───────────────────────────────────────────── */
@@ -3195,6 +3195,10 @@ function bind() {
         break;
       case 'go-scores':
         switchTab('scores');
+        break;
+      case 'records-more':
+        recordExpanded = true;
+        renderRecordList();
         break;
       case 'go-settings':
         closeSheet(); switchTab('settings');
