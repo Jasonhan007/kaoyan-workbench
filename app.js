@@ -110,8 +110,8 @@ function partsStat(key, raw) {
 }
 
 var DEFAULT_SETTINGS = {
-  school: '南京邮电大学',
-  major: '数二英二',
+  school: '杭州电子科技大学',
+  major: '11408',
   // examDate 保留给旧版本备份做兼容，始终与 examStart 同步
   examDate: '2027-12-18',
   examStart: '2027-12-18',
@@ -313,9 +313,9 @@ function fmtMilestoneDate(dk) {
 
 /* ── 持久化 ───────────────────────────────────────────── */
 var state = null;
-var STATE_VERSION = 6;
+var STATE_VERSION = 7;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '0.7';
+var APP_VERSION = '0.8';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
@@ -415,6 +415,14 @@ function migrate(d) {
     // v0.6 新增自定义重要日程；旧档案补为空数组，不预置任何虚构日期
     if (!Array.isArray(d.milestones)) d.milestones = [];
     d.v = 6;
+  }
+  if (v < 7) {
+    var s7 = d.settings || (d.settings = {});
+    // v0.8 默认目标院校改为杭州电子科技大学、考试科目改为 11408；
+    // 仅在仍是旧默认值时替换，避免覆盖用户自己改过的院校与考试科目
+    if (s7.school === '南京邮电大学') s7.school = '杭州电子科技大学';
+    if (s7.major === '数二英二') s7.major = '11408';
+    d.v = 7;
   }
   return d;
 }
@@ -1013,10 +1021,10 @@ function renderTop() {
 var EXAM_SLOTS = {
   1: [
     { time: '上午 8:30–11:30', name: '思想政治理论', color: '#D97706' },
-    { time: '下午 14:00–17:00', name: '外国语（英语二）', color: '#E5484D' }
+    { time: '下午 14:00–17:00', name: '外国语（英语一）', color: '#E5484D' }
   ],
   2: [
-    { time: '上午 8:30–11:30', name: '业务课一（数学二）', color: '#0A84FF' },
+    { time: '上午 8:30–11:30', name: '业务课一（数学一）', color: '#0A84FF' },
     { time: '下午 14:00–17:00', name: '业务课二（408）', color: '#1FA84A' }
   ]
 };
