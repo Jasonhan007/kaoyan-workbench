@@ -11,9 +11,10 @@
   --bg-2:#FFFFFF;
 
   --ink:#1D1D1F;
-  --ink-2:rgba(60,60,67,.78);
-  --ink-3:rgba(60,60,67,.56);
-  --ink-4:rgba(60,60,67,.24);
+  /* 文字对比度：次级正文与说明小字都用实色，白底上分别约 8.8:1 / 5.7:1，浅灰底上也不低于 5:1 */
+  --ink-2:#4A4A4F;
+  --ink-3:#66666B;
+  --ink-4:rgba(60,60,67,.32);
 
   /* Apple system colors */
   --accent:#007AFF;
@@ -126,7 +127,7 @@ h1,h2,h3,p{margin:0;}
 .topbar.scrolled .top-fade{opacity:1;}
 .topbar-inner{position:sticky;top:calc(8px + var(--safe-t));z-index:50;
   margin:calc(8px + var(--safe-t)) 14px 2px;padding:8px 10px 8px 9px;border-radius:24px;
-  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
   background:transparent;border:.5px solid transparent;
   -webkit-backdrop-filter:blur(0px) saturate(180%);backdrop-filter:blur(0px) saturate(180%);
   transition:background .34s var(--ease-soft),border-color .34s,box-shadow .34s,backdrop-filter .34s;}
@@ -147,8 +148,8 @@ h1,h2,h3,p{margin:0;}
 .brand-title{font-size:17px;font-weight:700;letter-spacing:-.024em;line-height:1.18;}
 .brand-sub{font-size:12px;color:var(--ink-3);line-height:1.3;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis;margin-top:1px;}
-.topbar-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto;}
-.version-badge{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 9px;
+.topbar-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto;}
+.version-badge{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 7px;
   border-radius:var(--r-pill);font-size:11px;font-weight:600;line-height:1;letter-spacing:.02em;
   font-variant-numeric:tabular-nums;color:var(--ink-2);
   background:rgba(118,118,128,.13);border:none;box-shadow:none;}
@@ -158,6 +159,14 @@ h1,h2,h3,p{margin:0;}
   transition:transform .22s var(--spring),background .22s;}
 .icon-btn:active{transform:scale(.9);background:var(--fill-2);}
 .icon-btn.sm{width:32px;height:32px;flex-basis:32px;}
+/* “＋快速记录”：给顶栏加号补上可见文字，说明它能做什么 */
+.quick-add{display:inline-flex;align-items:center;justify-content:center;gap:2px;height:36px;flex:0 0 auto;
+  padding:0 11px 0 9px;border-radius:var(--r-pill);color:#fff;background:var(--accent-deep);
+  font-size:13px;font-weight:650;letter-spacing:0;line-height:1;white-space:nowrap;
+  box-shadow:0 6px 14px -7px rgba(0,98,204,.65),inset 0 .5px 0 rgba(255,255,255,.22);
+  transition:transform .22s var(--spring),filter .22s,background .22s;}
+.quick-add svg{display:block;flex:0 0 auto;}
+.quick-add:active{transform:scale(.95);filter:brightness(1.08);}
 
 main{padding:0 0 calc(128px + var(--safe-b));}
 .page{display:none;padding:12px var(--pad) 0;}
@@ -417,7 +426,7 @@ main{padding:0 0 calc(128px + var(--safe-b));}
   transition:background .2s var(--ease),transform .2s var(--ease);}
 .cal-cell:active{transform:scale(.92);}
 .cal-cell .d{font-size:15px;font-variant-numeric:tabular-nums;color:var(--ink);line-height:1.2;font-weight:500;}
-.cal-cell.out .d{color:var(--ink-4);}
+.cal-cell.out .d{color:var(--ink-3);}
 .cal-cell.today .d{width:28px;height:28px;display:grid;place-items:center;border-radius:50%;
   background:rgba(0,122,255,.12);color:var(--accent-deep);font-weight:700;line-height:1;}
 .cal-cell.sel{background:linear-gradient(180deg,#1A8CFF,#007AFF);
@@ -475,7 +484,7 @@ main{padding:0 0 calc(128px + var(--safe-b));}
 .set-count{display:inline-block;padding:2px 8px;border-radius:99px;background:var(--fill);
   color:var(--ink-3);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;}
 .set-row.danger .set-lb{color:var(--red-ink);}
-.set-row.danger .set-lb small{color:rgba(215,0,21,.6);}
+.set-row.danger .set-lb small{color:rgba(215,0,21,.88);}
 .set-field .chev{color:var(--ink-4);}
 
 /* ── 弹层（iOS Sheet） ──────────────────────────────────── */
@@ -502,7 +511,7 @@ main{padding:0 0 calc(128px + var(--safe-b));}
 .sheet-sub{font-size:13px;line-height:1.5;color:var(--ink-3);margin-bottom:15px;}
 .field{margin-bottom:13px;}
 .field>label{display:block;font-size:13px;font-weight:500;color:var(--ink-2);margin-bottom:7px;letter-spacing:0;}
-.lab-opt{font-weight:400;color:var(--ink-4);font-size:12px;margin-left:5px;}
+.lab-opt{font-weight:400;color:var(--ink-3);font-size:12px;margin-left:5px;}
 .field .chk-row{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-size:12.5px;line-height:1.4;font-weight:500;color:var(--ink-2);cursor:pointer;}
 .chk-row input{width:18px;height:18px;flex:0 0 18px;margin:0;accent-color:var(--accent);}
 .field textarea.sm{min-height:56px;}
@@ -591,7 +600,7 @@ main{padding:0 0 calc(128px + var(--safe-b));}
   box-shadow:0 3px 10px -3px rgba(0,0,0,.16),inset 0 .5px 0 #fff;
   transition:transform .44s var(--spring),width .44s var(--spring);}
 .tab{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;
-  padding:8px 0 6px;border-radius:25px;color:rgba(60,60,67,.62);
+  padding:8px 0 6px;border-radius:25px;color:var(--ink-3);
   transition:color .3s var(--ease);}
 .tab svg{width:23px;height:23px;transition:transform .32s var(--spring);}
 .tab span{font-size:10.5px;font-weight:560;letter-spacing:.01em;}
@@ -663,7 +672,7 @@ main{padding:0 0 calc(128px + var(--safe-b));}
 .chip.phase{font-weight:650;letter-spacing:.01em;}
 .cd[role="button"]{cursor:pointer;}
 .cd[data-act="exam-edit"]:focus-visible,.set-row[data-act]:focus-visible,.demo-action:focus-visible,
-.btn-primary:focus-visible,.btn-ghost:focus-visible,.icon-btn:focus-visible{
+.btn-primary:focus-visible,.btn-ghost:focus-visible,.icon-btn:focus-visible,.quick-add:focus-visible{
   outline:2px solid rgba(0,122,255,.6);outline-offset:2px;}
 .cd-study .cd-days{margin-top:9px;}
 
@@ -776,7 +785,9 @@ main{padding:0 0 calc(128px + var(--safe-b));}
 .set-field input[aria-invalid="true"]{border-color:rgba(255,59,48,.7);box-shadow:0 0 0 3px rgba(255,59,48,.12);}
 .set-help{font-size:12px;line-height:1.7;color:var(--ink-2);margin:8px 4px 0;padding:11px 13px;
   border-radius:14px;background:var(--fill);border:none;}
-.set-row.muted-row{opacity:.72;}
+/* 不可点的说明行：只弱化图标与标题，小字说明仍保持可读，不再整行降透明度 */
+.set-row.muted-row .set-ico{opacity:.58;}
+.set-row.muted-row .set-lb{color:var(--ink-2);}
 .set-row.muted-row:active{background:transparent;}
 .btn-primary.danger-btn{background:var(--red);
   box-shadow:0 8px 20px -8px rgba(255,59,48,.55),inset 0 .5px 0 rgba(255,255,255,.25);}
@@ -864,7 +875,8 @@ main{padding:0 0 calc(128px + var(--safe-b));}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;}
 .ms-days{flex:0 0 auto;font-size:12px;font-weight:650;color:var(--accent-deep);white-space:nowrap;font-variant-numeric:tabular-nums;}
 .ms-days.is-today{color:var(--amber-ink);}
-.ms-item.is-past{opacity:.62;}
+.ms-item.is-past{background:var(--surface-2);}
+.ms-item.is-past .ms-item-title{color:var(--ink-2);}
 .ms-item.is-past .ms-days{color:var(--ink-3);font-weight:600;}
 .ms-more{margin-top:9px;font-size:11.5px;color:var(--ink-3);text-align:center;line-height:1.5;}
 .ms-empty{margin-bottom:2px;}
@@ -953,12 +965,23 @@ main{padding:0 0 calc(128px + var(--safe-b));}
   color:var(--accent-deep);background:rgba(255,255,255,.82);font-weight:600;
   border:.5px solid rgba(60,60,67,.08);box-shadow:0 1px 3px rgba(0,0,0,.05);}
 
+/* ── 较窄屏（≤389px）：收紧顶栏间距，给标题副文案和“快速记录”留出空间 ── */
+@media (max-width:389px){
+  .topbar-inner{margin-left:10px;margin-right:10px;padding-left:8px;padding-right:8px;gap:6px;}
+  .brand{gap:9px;}
+  .brand-sub{font-size:11.5px;}
+  .topbar-actions{gap:5px;}
+  .version-badge{padding:0 6px;}
+  .quick-add{padding:0 10px 0 8px;font-size:12.5px;}
+}
+
 /* ── 小屏适配（≤359px，如 320px 宽的旧机型） ───────────────── */
 @media (max-width:359px){
   :root{--pad:14px;--gap:12px;}
-  .topbar-inner{margin-left:9px;margin-right:9px;padding-left:7px;gap:8px;}
-  .brand{gap:9px;}
-  .brand-sub{font-size:11.5px;}
+  .topbar-inner{margin-left:9px;margin-right:9px;padding-left:7px;gap:6px;}
+  .version-badge{padding:0 5px;}
+  .quick-add{height:34px;padding:0 8px 0 6px;font-size:12px;}
+  .quick-add svg{width:14px;height:14px;}
   .demo-banner{margin-left:9px;margin-right:9px;padding:7px 8px 7px 10px;gap:6px;font-size:11.5px;}
   .demo-action{padding:5px 9px;font-size:11px;}
   .card{padding:16px 15px 15px;border-radius:20px;}

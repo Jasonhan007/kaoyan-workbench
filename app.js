@@ -339,7 +339,7 @@ function fmtMilestoneDate(dk) {
 var state = null;
 var STATE_VERSION = 8;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '1.0';
+var APP_VERSION = '1.1';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
@@ -908,7 +908,7 @@ function lineChart(points, opt) {
     var y = Y(v);
     svg += '<line x1="' + pl + '" y1="' + y.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + y.toFixed(1) +
            '" stroke="rgba(43,42,51,.08)" stroke-width="1"/>';
-    svg += '<text x="' + (pl - 5) + '" y="' + (y + 3.6).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="rgba(43,42,51,.62)">' +
+    svg += '<text x="' + (pl - 5) + '" y="' + (y + 3.6).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="rgba(43,42,51,.76)">' +
            (Math.round(v * 10) / 10).toFixed(dec) + '</text>';
   }
   // 参考线（个人目标 / 复试线 / 录取均分）：同值的线用交替虚线画出，标签合并并错开避免重叠
@@ -1000,12 +1000,12 @@ function lineChart(points, opt) {
   }
 
   // X 轴标签
-  svg += '<text x="' + pl + '" y="' + (H - 7) + '" font-size="10.5" fill="rgba(43,42,51,.62)">' + fmtShort(points[0].date) + '</text>';
+  svg += '<text x="' + pl + '" y="' + (H - 7) + '" font-size="10.5" fill="rgba(43,42,51,.76)">' + fmtShort(points[0].date) + '</text>';
   if (n > 1) {
-    svg += '<text x="' + (W - pr) + '" y="' + (H - 7) + '" text-anchor="end" font-size="10.5" fill="rgba(43,42,51,.62)">' + fmtShort(points[n - 1].date) + '</text>';
+    svg += '<text x="' + (W - pr) + '" y="' + (H - 7) + '" text-anchor="end" font-size="10.5" fill="rgba(43,42,51,.76)">' + fmtShort(points[n - 1].date) + '</text>';
   }
   if (n > 2) {
-    svg += '<text x="' + (W / 2 + 10) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="10.5" fill="rgba(43,42,51,.55)">' + n + ' 次记录</text>';
+    svg += '<text x="' + (W / 2 + 10) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="10.5" fill="rgba(43,42,51,.70)">' + n + ' 次记录</text>';
   }
 
   // 点击热区
@@ -1612,7 +1612,7 @@ function renderGoalGrid() {
       (st.gap > 0 ? '还差 ' + st.gap + ' 分' : (st.gap < 0 ? '已超 ' + Math.abs(st.gap) + ' 分' : '已达成')));
     h += '<div class="gap-item" style="margin-bottom:8px" data-act="pick-subject" data-key="' + sj.key + '">';
     h += '<div class="t"><i style="background:' + sj.color + '"></i>' + sj.name +
-         '<span style="margin-left:auto;color:rgba(43,42,51,.42)">最近 ' + (st.has ? st.score + ' 分' : '未记录') +
+         '<span style="margin-left:auto;color:var(--ink-3)">最近 ' + (st.has ? st.score + ' 分' : '未记录') +
          (st.has && st.date ? ' · ' + fmtShort(st.date) : '') + '</span></div>';
     h += '<div class="l"><span class="s num">' + (st.has ? st.score : '—') + '<em>/ ' +
          (st.target !== null ? st.target + ' 目标' : sj.max + ' 满分') + '</em></span>' +
