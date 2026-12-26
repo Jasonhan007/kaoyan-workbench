@@ -13,11 +13,11 @@
 <meta name="theme-color" content="#F5F5F7">
 <meta name="application-name" content="考研工作台">
 <meta name="description" content="考研备考记录：成绩、目标差距与日程。数据只保存在本机浏览器。">
-<link rel="icon" type="image/png" sizes="192x192" href="favicon.png?v=20261226b">
-<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=20261226b">
-<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=20261226b">
-<link rel="manifest" href="manifest.webmanifest?v=20261226b">
-<link rel="stylesheet" href="style.css?v=20261226b">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon.png?v=20261226c">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=20261226c">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=20261226c">
+<link rel="manifest" href="manifest.webmanifest?v=20261226c">
+<link rel="stylesheet" href="style.css?v=20261226c">
 </head>
 <body>
 <div class="ambient" aria-hidden="true">
@@ -41,7 +41,7 @@
         </div>
       </div>
       <div class="topbar-actions">
-<span class="version-badge" id="versionBadge" data-app-version aria-label="当前版本 v0.9">v0.9</span>
+<span class="version-badge" id="versionBadge" data-app-version aria-label="当前版本 v1.0">v1.0</span>
         <button class="icon-btn" id="quickAdd" aria-label="快速记录">
           <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
         </button>
@@ -85,6 +85,7 @@
         </div>
         <div class="seg" id="trendSeg" role="tablist"></div>
         <div class="chart-wrap" id="trendChart"></div>
+        <div class="chart-legend" id="trendLegend" aria-label="趋势图参考线图例" hidden></div>
         <div class="src-row" id="subjectSource" hidden></div>
         <p class="trend-note" id="trendNote"></p>
       </div>
@@ -128,7 +129,7 @@
     <section class="page" id="page-settings">
       <p class="page-sub">目标与偏好会即时保存到本机</p>
       <div id="settingsGroups"></div>
-<p class="foot-note">考研工作台 <span data-app-version>v0.9</span> · 数据只保存在本机浏览器（LocalStorage），不会上传服务器<br>清除站点数据、换浏览器或无痕模式都会丢，建议每周在「数据」中导出 JSON 备份</p>
+<p class="foot-note">考研工作台 <span data-app-version>v1.0</span> · 数据只保存在本机浏览器（LocalStorage），不会上传服务器<br>清除站点数据、换浏览器或无痕模式都会丢，建议每周在「数据」中导出 JSON 备份</p>
     </section>
 
   </main>
@@ -169,6 +170,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261226b"></script>
+<script src="app.js?v=20261226c"></script>
 </body>
 </html>

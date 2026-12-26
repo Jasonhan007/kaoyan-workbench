@@ -115,10 +115,32 @@ var DEFAULT_SETTINGS = {
   // examDate 保留给旧版本备份做兼容，始终与 examStart 同步
   examDate: '2027-12-18',
   examStart: '2027-12-18',
-  examEnd: '2027-12-18',
-  scoreDate: '',
-  targets: { politics: 65, english: 65, math: 120, cs408: 105 }
+  examEnd: '2027-12-19',
+  // 查分日官方尚未公布：这里只是预留的预估日（考试后约两个月），页面全程标注「预估/待官宣」
+  scoreDate: '2028-02-22',
+  // true = 官方尚未官宣，页面显示「预估/待官宣」；用户勾选“已官宣”后变为 false
+  examPending: true,
+  scorePending: true,
+  targets: { politics: 65, english: 65, math: 100, cs408: 125 },
+  // 可编辑的参考线（总分口径）：复试线 / 录取均分；填 0 表示不显示
+  refs: { retest: 325, admit: 355 }
 };
+var PENDING_TAG = '预估/待官宣';
+var REF_STYLE = {
+  retest: { name: '复试线', color: '#8B5CF6', text: '#6D4AE0' },
+  admit: { name: '录取均分', color: '#0EA5A4', text: '#0B8685' }
+};
+var TARGET_STYLE = { name: '个人目标', color: '#E07B00', text: '#B25A00' };
+function refLines() {
+  var refs = state.settings.refs || {};
+  var out = [];
+  Object.keys(REF_STYLE).forEach(function (k) {
+    var v = num(refs[k]);
+    if (v !== null && v > 0) out.push({ key: k, name: REF_STYLE[k].name, value: v, color: REF_STYLE[k].color, text: REF_STYLE[k].text });
+  });
+  return out;
+}
+function pendingTagHTML() { return '<span class="pending-tag">' + PENDING_TAG + '</span>'; }
 var MAX_TODOS = 5; // 每天最多事项数
 var MAX_MILESTONES = 40; // 重要日程最多条数
 var MAX_MILESTONE_TITLE = 24;
@@ -235,6 +257,8 @@ function seed() {
   st.settings.examStart = keyOf(addDays(t, 96));
   st.settings.examEnd = keyOf(addDays(t, 97));
   st.settings.examDate = st.settings.examStart;
+  // 示例里的查分日也随示例初试日相对变化；日期均为虚构，页面仍标注「预估/待官宣」
+  st.settings.scoreDate = keyOf(addDays(t, 161));
   st.todos[today()] = [
     { id: uid(), text: '英语 2016 阅读精读 + 背 1 个 unit', done: false },
     { id: uid(), text: '政治马原第 4 章选择题 30 道', done: false }
@@ -313,9 +337,9 @@ function fmtMilestoneDate(dk) {
 
 /* ── 持久化 ───────────────────────────────────────────── */
 var state = null;
-var STATE_VERSION = 7;
+var STATE_VERSION = 8;
 /* 显示版本号：每次发布更新时 +0.1（与 index.html 里的静态回退值保持同步） */
-var APP_VERSION = '0.9';
+var APP_VERSION = '1.0';
 var recoveryRaw = null; // 存档损坏时保留原始文本，只读不改写
 var SNAPSHOT_KEY = STORE_KEY + '__snapshot';
 
@@ -424,6 +448,30 @@ function migrate(d) {
     if (s7.major === '数二英二') s7.major = '11408';
     d.v = 7;
   }
+  if (v < 8) {
+    var s8 = d.settings || (d.settings = {});
+    // v1.0：初试默认恢复为两天（12.18–12.19），仅修正 v0.5–v0.9 的单天默认值
+    if (s8.examStart === '2027-12-18' && s8.examEnd === '2027-12-18') {
+      s8.examEnd = '2027-12-19';
+      s8.examDate = s8.examStart;
+    }
+    // v1.0：个人目标默认调整为 政65/英65/数100/专125（合计 355）；
+    // 只有四科全部仍是 v0.8 旧默认值（65/65/120/105）时才迁移，用户改过任何一科都不动
+    var t8 = s8.targets;
+    if (t8 && num(t8.politics) === 65 && num(t8.english) === 65 && num(t8.math) === 120 && num(t8.cs408) === 105) {
+      s8.targets = Object.assign({}, t8, { math: 100, cs408: 125 });
+    }
+    // 查分日旧默认是空（或早于新的初试结束日）：补上预留的预估日，仍标注「预估/待官宣」
+    if (!validDateKey(s8.scoreDate) || s8.scoreDate < s8.examEnd) s8.scoreDate = DEFAULT_SETTINGS.scoreDate;
+    // 参考线只补缺省，不覆盖用户已有值
+    if (!s8.refs || typeof s8.refs !== 'object' || Array.isArray(s8.refs)) s8.refs = {};
+    if (num(s8.refs.retest) === null) s8.refs.retest = DEFAULT_SETTINGS.refs.retest;
+    if (num(s8.refs.admit) === null) s8.refs.admit = DEFAULT_SETTINGS.refs.admit;
+    // 旧版本没有官宣状态：统一按“尚未官宣”处理
+    if (s8.examPending !== false) s8.examPending = true;
+    if (s8.scorePending !== false) s8.scorePending = true;
+    d.v = 8;
+  }
   return d;
 }
 
@@ -436,6 +484,13 @@ function normalizeState(d) {
     var v = num(d.settings.targets[sj.key]);
     d.settings.targets[sj.key] = v === null ? 0 : clamp(v, 0, sj.max);
   });
+  d.settings.refs = Object.assign({}, DEFAULT_SETTINGS.refs, (d.settings && d.settings.refs) || {});
+  Object.keys(REF_STYLE).forEach(function (k) {
+    var rv = num(d.settings.refs[k]);
+    d.settings.refs[k] = rv === null ? 0 : clamp(rv, 0, 500);
+  });
+  d.settings.examPending = d.settings.examPending !== false;
+  d.settings.scorePending = d.settings.scorePending !== false;
   delete d.settings.startDate;
   delete d.settings.targetTotal;
   delete d.settings.dailyGoalMin;
@@ -800,6 +855,16 @@ function lineChart(points, opt) {
   var W = 320, H = 168, pl = 34, pr = 12, pt = 22, pb = 26;
   var color = opt.color || '#0A7CFF';
   var goal = opt.goal;
+  /* 参考线：opt.refs 为 [{ value, name, color, text }]；旧的 goal 参数仍兼容（单科目标线） */
+  var refList = [];
+  if (Array.isArray(opt.refs)) {
+    opt.refs.forEach(function (r) {
+      if (r && r.value !== null && r.value !== undefined && r.value !== '' && isFinite(num(r.value))) {
+        refList.push({ value: num(r.value), name: r.name || '参考', color: r.color || 'rgba(224,123,0,.64)', text: r.text || 'rgba(180,90,0,.98)' });
+      }
+    });
+  }
+  if (goal !== undefined && goal !== null) refList.push({ value: goal, name: opt.goalName || '目标', color: 'rgba(224,123,0,.6)', text: 'rgba(180,90,0,.98)' });
   var gid = 'g' + Math.random().toString(36).slice(2, 7);
 
   if (!points.length) {
@@ -808,7 +873,7 @@ function lineChart(points, opt) {
 
   var values = points.map(function (p) { return p.value; });
   var lo = Math.min.apply(null, values), hi = Math.max.apply(null, values);
-  if (goal !== undefined && goal !== null) { lo = Math.min(lo, goal); hi = Math.max(hi, goal); }
+  refList.forEach(function (r) { lo = Math.min(lo, r.value); hi = Math.max(hi, r.value); });
   if (hi === lo) { hi = lo + 20; lo = Math.max(0, lo - 20); }
   var pad = (hi - lo) * 0.18;
   lo = Math.max(0, lo - pad); hi = hi + pad;
@@ -846,12 +911,54 @@ function lineChart(points, opt) {
     svg += '<text x="' + (pl - 5) + '" y="' + (y + 3.6).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="rgba(43,42,51,.62)">' +
            (Math.round(v * 10) / 10).toFixed(dec) + '</text>';
   }
-  // 目标线
-  if (goal !== undefined && goal !== null) {
-    var gy = Y(goal);
-    svg += '<line x1="' + pl + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + gy.toFixed(1) +
-           '" stroke="rgba(224,123,0,.6)" stroke-width="1" stroke-dasharray="4 4"/>';
-    svg += '<text x="' + (W - pr) + '" y="' + (gy - 5).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="rgba(180,90,0,.98)">目标 ' + goal + '</text>';
+  // 参考线（个人目标 / 复试线 / 录取均分）：同值的线用交替虚线画出，标签合并并错开避免重叠
+  var refLabels = ''; // 标签最后绘制（位于曲线之上），并带白色光晕，避免被数据曲线压住看不清
+  if (refList.length) {
+    var refGroups = [];
+    refList.forEach(function (r) {
+      for (var gi = 0; gi < refGroups.length; gi++) {
+        if (Math.abs(refGroups[gi].value - r.value) < 0.05) { refGroups[gi].items.push(r); return; }
+      }
+      refGroups.push({ value: r.value, items: [r] });
+    });
+    refGroups.sort(function (a, b) { return b.value - a.value; });
+    refGroups.forEach(function (g) {
+      var k = g.items.length;
+      g.y = Y(g.value);
+      g.items.forEach(function (r, i) {
+        var dash = k === 1 ? '4 4' : '4 ' + (4 * k - 4);
+        svg += '<line x1="' + pl + '" y1="' + g.y.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + g.y.toFixed(1) +
+               '" stroke="' + r.color + '" stroke-width="1.25" stroke-dasharray="' + dash + '" stroke-dashoffset="' + (i * 4) + '" stroke-linecap="butt"/>';
+      });
+    });
+    /* 标签排布：优先放在各自参考线上方；若与上面的标签相撞，就改放到线下；
+       仍然相撞时再上下微调，保证每条线都有贴近且互不重叠的文字。
+       标签统一靠左排，把右侧留给最新成绩的数据点，避免遮住当前分数。 */
+    var labelTop = 11, labelBottom = H - pb - 2;
+    var placed = [];
+    function labelFree(ty) {
+      var box = { top: ty - 8.5, bottom: ty + 3 };
+      for (var pi = 0; pi < placed.length; pi++) {
+        if (box.top < placed[pi].bottom + 1 && placed[pi].top < box.bottom + 1) return false;
+      }
+      return true;
+    }
+    refGroups.forEach(function (g) {
+      var above = clamp(g.y - 6, labelTop, labelBottom);
+      var below = clamp(g.y + 12.5, labelTop, labelBottom);
+      var ty = labelFree(above) ? above : (labelFree(below) ? below : null);
+      for (var step = 1; ty === null && step <= 48; step++) {
+        if (above - step >= labelTop && labelFree(above - step)) ty = above - step;
+        else if (below + step <= labelBottom && labelFree(below + step)) ty = below + step;
+      }
+      if (ty === null) ty = above;
+      placed.push({ top: ty - 8.5, bottom: ty + 3 });
+      var label = g.items.map(function (r) { return r.name; }).join(' / ') + ' ' + (Math.round(g.value * 10) / 10);
+      var fill = g.items.length > 1 ? 'rgba(43,42,51,.84)' : g.items[0].text;
+      /* 白色描边光晕：即使数据曲线或相邻虚线穿过标签，文字仍然清晰可读 */
+      refLabels += '<text x="' + (pl + 5) + '" y="' + ty.toFixed(1) + '" text-anchor="start" font-size="10.5" fill="' + fill +
+             '" paint-order="stroke" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round" stroke-opacity=".92">' + esc(label) + '</text>';
+    });
   }
 
   if (area) svg += '<path d="' + area + '" fill="url(#' + gid + ')"/>';
@@ -871,6 +978,9 @@ function lineChart(points, opt) {
     svg += '<circle cx="' + xy[i][0].toFixed(1) + '" cy="' + xy[i][1].toFixed(1) + '" r="' + (isSel ? 5 : (last ? 4.2 : 2.8)) +
            '" fill="#fff" stroke="' + color + '" stroke-width="2"/>';
   });
+
+  // 参考线标签放在曲线和数据点之后、选中提示之前：文字不会被曲线压住，提示仍是最上层
+  svg += refLabels;
 
   // 选中标记
   if (sel !== undefined && sel !== null && points[sel]) {
@@ -1028,9 +1138,10 @@ var EXAM_SLOTS = {
     { time: '下午 14:00–17:00', name: '业务课二（408）', color: '#1FA84A' }
   ]
 };
-function heroHeadHTML(ph, dateText) {
+function heroHeadHTML(ph, dateText, pending) {
   return '<div class="cd-top"><span class="cd-school">' + esc(state.settings.school) + '</span>' +
-    '<span class="cd-date">' + dateText + '</span></div>';
+    '<span class="cd-when"><span class="cd-date">' + dateText + '</span>' +
+    (pending ? pendingTagHTML() : '') + '</span></div>';
 }
 function renderCountdown() {
   var s = state.settings, ph = currentPhase();
@@ -1038,7 +1149,7 @@ function renderCountdown() {
   if (ph.key === 'study') {
     var weeks = Math.floor(ph.left / 7), rest = ph.left % 7;
     h += '<div class="card cd cd-study" data-act="exam-edit" role="button" tabindex="0" aria-label="考试日期，点击修改">';
-    h += heroHeadHTML(ph, fmtDotRange(ph.start, ph.end));
+    h += heroHeadHTML(ph, fmtDotRange(ph.start, ph.end), s.examPending);
     h += '<div class="cd-body"><div class="cd-main">' +
       '<div class="cd-days"><span class="n num">' + ph.left + '</span><span class="u">天</span></div>' +
       '<div class="cd-meta">距离初试第一天 · 剩余 <b>' + weeks + '</b> 周 <b>' + rest + '</b> 天</div>' +
@@ -1051,7 +1162,8 @@ function renderCountdown() {
     h += heroHeadHTML(ph, fmtDot(ph.today) + ' · ' + WD[parseKey(ph.today).getDay()]);
     h += '<div class="cd-body"><div class="cd-main">' +
       '<div class="cd-chips"><span class="chip phase" style="color:#C2410C"><i style="background:#C2410C"></i>考前 2 天</span>' +
-      '<span class="chip">初试 ' + fmtMDText(ph.start) + '–' + fmtMDText(ph.end).replace(/^\d+月/, '') + '</span></div>' +
+      '<span class="chip">初试 ' + fmtMDText(ph.start) + '–' + fmtMDText(ph.end).replace(/^\d+月/, '') + '</span>' +
+      (s.examPending ? '<span class="chip pending">' + PENDING_TAG + '</span>' : '') + '</div>' +
       '<div class="cd-days"><span class="n num">' + ph.left + '</span><span class="u">天后开考</span></div>' +
       '<div class="cd-meta">' + d0.getFullYear() + ' 年初试 · 共 ' + ph.totalDays + ' 天 · 这两天不安排新的打卡</div>' +
       '</div></div></div>';
@@ -1074,11 +1186,11 @@ function renderCountdown() {
     } else {
       h += '<div class="exam-greet small">按准考证安排的场次参加考试。</div>';
     }
-    h += '<div class="exam-note">具体场次与时间以准考证为准 · 考完一科，放下一科。</div>' +
+    h += '<div class="exam-note">' + (s.examPending ? '初试日期为' + PENDING_TAG + '，' : '') + '具体场次与时间以准考证为准 · 考完一科，放下一科。</div>' +
       '</div></div></div>';
   } else if (ph.key === 'post') {
     h += '<div class="card cd cd-calm">';
-    h += heroHeadHTML(ph, fmtDotRange(ph.start, ph.end) + ' 初试');
+    h += heroHeadHTML(ph, fmtDotRange(ph.start, ph.end) + ' 初试', s.examPending);
     h += '<div class="cd-body"><div class="cd-main">' +
       '<div class="cd-chips"><span class="chip phase" style="color:#3F6B57"><i style="background:#3F6B57"></i>初试已结束</span>' +
       '<span class="chip">考后第 ' + (ph.daysSince + 1) + ' 天</span></div>' +
@@ -1097,7 +1209,8 @@ function renderResultHero(ph) {
   var h = '<div class="card cd cd-result">';
   /* 查分日显示在右上角时只保留一项，避免在 390px 卡片上挤折院校名；初试日期仍在
      成绩阶段的说明与设置里可查。 */
-  h += heroHeadHTML(ph, ph.scoreDate ? fmtDot(ph.scoreDate) + ' 查分' : fmtDotRange(ph.start, ph.end) + ' 初试');
+  h += heroHeadHTML(ph, ph.scoreDate ? fmtDot(ph.scoreDate) + ' 查分' : fmtDotRange(ph.start, ph.end) + ' 初试',
+    ph.scoreDate ? s.scorePending : s.examPending);
   h += '<div class="cd-body"><div class="cd-main">';
   if (fr) {
     var sum = 0;
@@ -1144,7 +1257,7 @@ function renderPostDay(ph) {
   h += '<div class="card-head"><h2 class="card-title">等成绩</h2><span class="card-hint">不用打卡</span></div>';
   if (ph.scoreDate) {
     h += '<div class="score-box"><div class="score-box-k">查分日期</div>' +
-      '<div class="score-box-v">' + fmtMDW(ph.scoreDate) + '</div>' +
+      '<div class="score-box-v">' + fmtMDW(ph.scoreDate) + (state.settings.scorePending ? ' ' + pendingTagHTML() : '') + '</div>' +
       '<div class="score-box-d">' + (ph.daysToScore > 0 ? '还有 <b>' + ph.daysToScore + '</b> 天' : '就是今天') + ' · 具体查分时间以官方通知为准</div></div>';
   } else {
     h += '<div class="score-box unset"><div class="score-box-k">查分日期 · 还没设置</div>' +
@@ -1240,15 +1353,27 @@ function renderGap() {
     h += '<div class="gap-hero">';
     h += '<div class="gap-main"><div class="gap-cap">最近完整测试 · ' + fmtShort(lt.date) + (lt.year ? ' · ' + lt.year + ' 真题' : '') + '</div>' +
          '<div class="gap-row"><span class="gap-score num">' + lt.value + '</span>' +
-         '<span class="gap-goal">/ ' + (target > 0 ? target + ' 目标' : '500 满分') + '</span></div></div>';
-    if (target > 0) {
-      h += '<div class="gap-badge' + (gap <= 0 ? ' good' : '') + '"><div class="k">' +
-           (gap > 0 ? '还差' : (gap < 0 ? '已超出' : '已达成')) + '</div><div class="v num">' +
-           (gap === 0 ? '<b>目标</b>' : Math.abs(gap) + '<small>分</small>') + '</div></div>';
-    } else {
-      h += '<div class="gap-badge"><div class="k">目标总分</div><div class="v num"><b>未设置</b></div></div>';
-    }
+         '<span class="gap-goal">/ ' + (target > 0 ? target + ' 个人目标' : '500 满分') + '</span></div></div>';
     h += '</div>';
+    /* 同时对照三条线：复试线、录取均分（可编辑参考线）与个人目标 */
+    var comps = [];
+    refLines().forEach(function (l) {
+      comps.push({ name: l.name, value: l.value, color: l.color, gap: round1(l.value - lt.value), ref: true });
+    });
+    if (target > 0) comps.push({ name: '个人目标', value: target, color: TARGET_STYLE.color, gap: gap, ref: false });
+    if (comps.length) {
+      h += '<div class="ref-compare" style="grid-template-columns:repeat(' + comps.length + ',minmax(0,1fr))">' + comps.map(function (c) {
+        var dv, cls = '';
+        if (c.gap > 0) dv = '<em>还差</em><span class="rv-n">' + c.gap + '</span><small>分</small>';
+        else if (c.gap < 0) { dv = '<em>已超</em><span class="rv-n">' + Math.abs(c.gap) + '</span><small>分</small>'; cls = ' good'; }
+        else { dv = '持平'; cls = ' even'; }
+        return '<div class="ref-cmp' + cls + '">' +
+          '<div class="ref-k"><i style="background:' + c.color + '"></i>' + c.name + '</div>' +
+          '<div class="ref-v num">' + dv + '</div>' +
+          '<div class="ref-base">' + (c.ref ? '参考' : '目标') + ' <b class="num">' + c.value + '</b> 分</div></div>';
+      }).join('') + '</div>';
+      h += '<div class="ref-note">参考线仅作自我对照，不是官方分数线；可在设置里修改。</div>';
+    }
     h += sparkline(totalSeries(), '#E07B00');
     h += estimateNoteHTML();
   } else {
@@ -1511,12 +1636,19 @@ function renderTrend() {
   seg.innerHTML = html;
 
   var isTotal = trendKey === 'total';
-  var color = isTotal ? '#E07B00' : SUBJECT_MAP[trendKey].color;
+  var color = isTotal ? '#0A84FF' : SUBJECT_MAP[trendKey].color;
   var totalGoal = targetSum();
-  var goal = isTotal ? (totalGoal > 0 ? totalGoal : null) : subjectTarget(trendKey);
+  var goal = isTotal ? null : subjectTarget(trendKey);
+  /* 总分图上的三条可对照线：个人目标、复试线、录取均分（后两者可在设置修改）；单科图只画该科目标 */
+  var trendRefs = [];
+  if (isTotal) {
+    if (totalGoal > 0) trendRefs.push({ name: TARGET_STYLE.name, value: totalGoal, color: TARGET_STYLE.color, text: TARGET_STYLE.text });
+    refLines().forEach(function (l) { trendRefs.push({ name: l.name, value: l.value, color: l.color, text: l.text }); });
+  }
   var pts, emptyTip, trendNote, hintText;
   var srcEl = document.getElementById('subjectSource');
   var noteEl = document.getElementById('trendNote');
+  var legendEl = document.getElementById('trendLegend');
   if (isTotal) {
     pts = totalSeries(); // 只含四科齐全的完整测试；单科成绩与估算合计都不混入
     if (subjectSource !== 'all') { subjectSource = 'all'; }
@@ -1563,8 +1695,20 @@ function renderTrend() {
     trendNote = '单科曲线含单科小测，以及完整测试里的该科成绩；可用上方筛选分开看，不按年份挑选或省略。';
   }
   document.getElementById('trendChart').innerHTML = lineChart(pts, {
-    color: color, goal: goal, sel: trendSel, empty: emptyTip
+    color: color, goal: goal, refs: trendRefs, sel: trendSel, empty: emptyTip
   });
+  if (legendEl) {
+    if (isTotal && trendRefs.length) {
+      legendEl.hidden = false;
+      legendEl.innerHTML = trendRefs.map(function (r) {
+        return '<span class="lg-item"><span class="lg-line" style="--c:' + r.color + '"></span>' +
+          esc(r.name) + ' <b>' + r.value + '</b></span>';
+      }).join('') + '<span class="lg-tip">参考线可在设置修改</span>';
+    } else {
+      legendEl.hidden = true;
+      legendEl.innerHTML = '';
+    }
+  }
   document.getElementById('trendHint').textContent = hintText;
   if (noteEl) noteEl.innerHTML = trendNote;
 }
@@ -1968,7 +2112,9 @@ function renderSettings() {
        '<div class="set-lb">目标院校 / 考试科目<small>' + esc(s.school) + ' · ' + esc(s.major) + '</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
   h += '<div class="set-row" data-act="exam-edit">' + setIcon('date', '#9C4BE0') +
-       '<div class="set-lb">考试与查分日期<small>初试 ' + fmtDotRange(r.start, r.end) + ' · ' +
+       '<div class="set-lb">考试与查分日期' +
+       ((s.examPending || (r.scoreDate && s.scorePending)) ? ' ' + pendingTagHTML() : '') +
+       '<small>初试 ' + fmtDotRange(r.start, r.end) + ' · ' +
        (r.scoreDate ? '查分 ' + fmtDot(r.scoreDate) : '查分日期未设置') + '</small></div>' +
        '<div class="set-field">' + chevSVG() + '</div></div>';
   h += '<div class="set-row" data-act="milestone-list">' + setIcon('schedule', '#FF9500') +
@@ -1991,6 +2137,17 @@ function renderSettings() {
        '<small class="set-err" id="err_total" role="alert" hidden></small></div>' +
        '<div class="set-field"><input type="number" inputmode="decimal" step="0.1" min="0" max="500" id="targetTotalInput" data-set="targetTotal" aria-label="目标总分" value="' + targetSum() + '" style="width:74px"><span>/500</span></div></div>';
   h += '</div><div class="set-help">目标总分 = 四科目标之和。改单科，总分实时更新；改总分，按四科当前目标比例自动分配（每科不超过满分，四舍五入到 0.1 分）。某科填 0 表示不设该科目标；留空或越界不会保存，离开输入框会恢复上次有效值。</div></div>';
+
+  h += '<div class="set-group"><h3>参考线<span class="set-badge">总分对照 · 仅作参考</span></h3><div class="set-list">';
+  Object.keys(REF_STYLE).forEach(function (rk) {
+    var rs = REF_STYLE[rk];
+    var rv = num(s.refs[rk]);
+    h += '<div class="set-row">' + setIcon('', rs.color, rk === 'retest' ? '复' : '均') +
+         '<div class="set-lb">' + rs.name + '<small>' + (rk === 'retest' ? '目标复试线' : '拟录取均分') + ' · 填 0 隐藏</small>' +
+         '<small class="set-err" id="err_ref_' + rk + '" role="alert" hidden></small></div>' +
+         '<div class="set-field"><input type="number" inputmode="decimal" step="0.1" min="0" max="500" data-set="ref_' + rk + '" aria-label="' + rs.name + '参考线" value="' + (rv === null ? 0 : rv) + '"><span>分</span></div></div>';
+  });
+  h += '</div><div class="set-help">参考线是自己设置的总分对照线，不是官方公布的分数线。填写 0 可隐藏该线；有效值会立即保存，并同步画在成绩趋势的总分图上，也用于目标差距区对照。</div></div>';
 
   h += '<div class="set-group"><h3>数据</h3><div class="set-list">';
   h += '<div class="set-row" data-act="data-export">' + setIcon('export', '#0A84FF') +
@@ -2229,12 +2386,19 @@ function normalizeImportedState(raw) {
     examDate: impStart,
     examStart: impStart,
     examEnd: impEnd,
-    scoreDate: validDateKey(src.scoreDate) ? src.scoreDate : '',
-    targets: {}
+    scoreDate: validDateKey(src.scoreDate) ? src.scoreDate : DEFAULT_SETTINGS.scoreDate,
+    examPending: src.examPending !== false,
+    scorePending: src.scorePending !== false,
+    targets: {},
+    refs: {}
   };
   SUBJECTS.forEach(function (sj) {
     var t = num((src.targets || {})[sj.key]);
     settings.targets[sj.key] = t === null ? DEFAULT_SETTINGS.targets[sj.key] : clamp(t, 0, sj.max);
+  });
+  Object.keys(REF_STYLE).forEach(function (k) {
+    var rv = num((src.refs || {})[k]);
+    settings.refs[k] = rv === null ? DEFAULT_SETTINGS.refs[k] : clamp(rv, 0, 500);
   });
 
   var rec = normalizeImportedRecords(d.records);
@@ -2910,12 +3074,14 @@ function replaceRecord(obj) {
 function examSheet() {
   var s = state.settings;
   var cur = examRangeOf(s);
-  var h = '<div class="sheet-title">考试信息</div><div class="sheet-sub">初试日期决定首页阶段；查分日只影响考后的等待状态</div>' +
+  var h = '<div class="sheet-title">考试信息</div><div class="sheet-sub">初试日期决定首页阶段，倒计时按开始日期（第一天）计算；查分日只影响考后的等待状态。未官宣的日期会标注「' + PENDING_TAG + '」，可随时修改或取消标注。</div>' +
     '<div class="field"><label>目标院校 / 考试科目</label><div class="field-grid">' +
     '<input type="text" id="exSchool" value="' + esc(s.school) + '"><input type="text" id="exMajor" value="' + esc(s.major) + '"></div></div>' +
-    '<div class="field"><label>初试开始日期<span class="lab-opt">第 1 天</span></label><input type="date" id="exStart" value="' + cur.start + '"></div>' +
-    '<div class="field"><label>初试结束日期<span class="lab-opt">最后 1 天</span></label><input type="date" id="exEnd" value="' + cur.end + '"></div>' +
-    '<div class="field"><label>查分日期<span class="lab-opt">选填 · 出分后可填实际日期</span></label><input type="date" id="exScore" value="' + cur.scoreDate + '"></div>' +
+    '<div class="field"><label>初试开始日期 ' + (s.examPending ? pendingTagHTML() : '') + '<span class="lab-opt">第 1 天 · 倒计时基准</span></label><input type="date" id="exStart" value="' + cur.start + '">' +
+    '<label class="chk-row"><input type="checkbox" id="exExamKnown"' + (s.examPending ? '' : ' checked') + '><span>初试日期已官宣，取消“预估/待官宣”标注</span></label></div>' +
+    '<div class="field"><label>初试结束日期 ' + (s.examPending ? pendingTagHTML() : '') + '<span class="lab-opt">最后 1 天</span></label><input type="date" id="exEnd" value="' + cur.end + '"></div>' +
+    '<div class="field"><label>查分日期 ' + (cur.scoreDate && s.scorePending ? pendingTagHTML() : '') + '<span class="lab-opt">' + (cur.scoreDate ? '预留预估日 · 以官方通知为准' : '选填 · 出分后可填实际日期') + '</span></label><input type="date" id="exScore" value="' + cur.scoreDate + '">' +
+    '<label class="chk-row"><input type="checkbox" id="exScoreKnown"' + (s.scorePending ? '' : ' checked') + '><span>查分日期已官宣，取消“预估/待官宣”标注</span></label></div>' +
     '<div class="ex-preview" id="exPreview"></div>' +
     '<div class="set-err" id="exErr" role="alert" hidden></div>' +
     '<button class="btn-primary" id="exSave">保存</button>' +
@@ -2974,6 +3140,8 @@ function examSheet() {
       state.settings.examEnd = endEl.value;
       state.settings.examDate = startEl.value; /* 旧字段保留别名，兼容旧备份/旧调用 */
       state.settings.scoreDate = scoreEl.value || '';
+      state.settings.examPending = !root.querySelector('#exExamKnown').checked;
+      state.settings.scorePending = !root.querySelector('#exScoreKnown').checked;
       save(); refresh(); closeSheet();
       var p = currentPhase();
       var nm = { study: '备考', sprint: '考前 2 天', exam: '初试进行中', post: '考后等成绩', result: '成绩/结果' }[p.key];
@@ -3318,6 +3486,16 @@ function bind() {
       var tt = document.getElementById('targetTotalInput');
       if (tt) tt.value = targetSum();
       renderTop();
+    } else if (k.indexOf('ref_') === 0) {
+      var rk = k.slice(4);
+      if (!REF_STYLE[rk]) return;
+      var rawR = el.value.trim();
+      if (rawR === '') { setFieldError(k, '请填 0–500（0 表示不显示该参考线）'); return; }
+      var vR = num(rawR);
+      if (vR === null || vR < 0 || vR > 500) { setFieldError(k, '参考线需在 0–500 之间'); return; }
+      setFieldError(k, '');
+      s.refs[rk] = vR;
+      save(); renderTop();
     }
   });
   document.addEventListener('change', function (e) {
@@ -3337,6 +3515,9 @@ function bind() {
     } else if (k.charAt(0) === 't' && k.charAt(1) === '_') {
       setFieldError(k, '');
       el.value = num(state.settings.targets[k.slice(2)]) || 0;
+    } else if (k.indexOf('ref_') === 0) {
+      setFieldError(k, '');
+      el.value = num(state.settings.refs[k.slice(4)]) || 0;
     }
   });
 
@@ -3489,6 +3670,7 @@ window.KY = {
   today: today, keyOf: keyOf, addDays: addDays, dayDiff: dayDiff,
   toggleTodo: toggleTodo, setTodos: setTodos, todosOf: todosOf, todoCount: todoCount,
   toggleCheck: toggleCheck, checksOf: checksOf, currentPhase: currentPhase,
+  phaseOf: phaseOf, lineChart: lineChart,
   weakestSubject: weakestSubject,
   switchTab: switchTab, updateTabIndicator: updateTabIndicator, subjectSeries: subjectSeries, totalSeries: totalSeries,
   latestTotal: latestTotal, targetSum: targetSum,
